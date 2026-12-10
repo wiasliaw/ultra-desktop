@@ -1,5 +1,11 @@
 import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
+import { userDataOverride } from './user-data'
+
+const userDataDir = userDataOverride(process.env)
+if (userDataDir) {
+  app.setPath('userData', userDataDir)
+}
 
 function createMainWindow(): void {
   const window = new BrowserWindow({ width: 1024, height: 768, title: 'Ultra Desktop' })
