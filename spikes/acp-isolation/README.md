@@ -7,6 +7,7 @@ This script checks whether the Claude Code ACP adapter, `@agentclientprotocol/cl
 1. The adapter runs the `claude` on `PATH`, not the `claude` that comes with the adapter.
 2. All built-in tools are off, including `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch` and `Task`.
 3. User-level and project-level settings, hooks, plugins and MCP servers do not load.
+   Plugins that ship inside Claude Code, with a `source` that ends in `@builtin`, are not user-level plugins. The script lists them but does not count them.
 4. The agent can call a tool of the MCP server that the client passes in `session/new`.
 
 ## Requirements

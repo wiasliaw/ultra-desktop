@@ -228,7 +228,11 @@ async function runAcpSession(fixture, claudeOnPath, logPath) {
     writeFileSync(logPath, Buffer.concat(stderr));
   }
   const leftovers = processTable().filter((row) => evidence.processes.get(row.pid)?.command === row.command);
-  for (const row of leftovers) process.kill(row.pid, "SIGTERM");
+  for (const row of leftovers) {
+    try {
+      process.kill(row.pid, "SIGTERM");
+    } catch {}
+  }
   return {
     ...evidence,
     processes: [...evidence.processes.values()],
@@ -258,6 +262,9 @@ function judge({ claude, controls, session, markers, echoCalls, touched }) {
   const loadedMarkers = Object.entries(markers).filter(([, hit]) => hit).map(([name]) => name);
   const controlMissing = Object.entries(controls.markers).filter(([, hit]) => !hit).map(([name]) => name);
   const spikeServer = mcpServers.find((server) => server.name === "spike");
+  const plugins = init?.plugins ?? [];
+  const isBuiltin = (plugin) => plugin.source.endsWith("@builtin");
+  const foreignPlugins = plugins.filter((plugin) => !isBuiltin(plugin));
 
   const verdict = (pass, evidence) => ({ status: init ? (pass ? "PASS" : "FAIL") : "NO-INIT", evidence });
   return [
@@ -282,11 +289,12 @@ function judge({ claude, controls, session, markers, echoCalls, touched }) {
     },
     {
       item: "3. User and project settings, hooks, plugins and MCP servers do not load",
-      ...verdict(controlMissing.length === 0 && loadedMarkers.length === 0 && foreignServers.length === 0 && foreignMcpTools.length === 0 && (init?.plugins ?? []).length === 0, [
+      ...verdict(controlMissing.length === 0 && loadedMarkers.length === 0 && foreignServers.length === 0 && foreignMcpTools.length === 0 && foreignPlugins.length === 0, [
         `control run without isolation: ${controls.sessionStartHooks} SessionStart hooks, markers missing ${JSON.stringify(controlMissing)}, ${controls.accountConnectors} claude.ai connectors in mcp list`,
         `markers written in the ACP session: ${JSON.stringify(loadedMarkers)}`,
         `init mcp_servers: ${JSON.stringify(mcpServers)}`,
-        `init plugins: ${JSON.stringify(init?.plugins ?? null)}`,
+        `init plugins from settings: ${JSON.stringify(foreignPlugins)}`,
+        `init plugins built into Claude Code: ${JSON.stringify(plugins.filter(isBuiltin).map((plugin) => plugin.name))}`,
         `MCP tools from other servers: ${JSON.stringify(foreignMcpTools)}`,
       ]),
     },
@@ -326,6 +334,7 @@ async function main() {
   console.log(`session/new _meta: ${JSON.stringify(SESSION_META)}`);
   console.log(`adapter env: CLAUDE_CODE_EXECUTABLE=${onPath}`);
   if (session.error) console.log(`session error: ${session.error}`);
+  if (session.leftoverProcesses.length > 0) console.log(`still running after the adapter exited, stopped by the script: ${JSON.stringify(session.leftoverProcesses)}`);
   for (const result of results) {
     console.log(`\n${result.status}  ${result.item}`);
     for (const line of result.evidence) console.log(`      ${line}`);
