@@ -129,19 +129,24 @@ describe('updateArtifact', () => {
     })
   })
 
-  it('keeps the old manifest when the last rename fails, and a retry completes the update', async () => {
-    const manifest = await create()
+  it('returns the old version when the manifest rename fails, and a retry completes the update', async () => {
+    const manifest = await create('<h1>v1</h1>')
     crashOnRename(2)
 
     await expect(
       updateArtifact(store, manifest.id, { title: 'v2', html: '<h1>v2</h1>' })
     ).rejects.toThrow('simulated crash')
-    expect(await readArtifact(store, manifest.id)).toMatchObject({ ok: true, value: { manifest } })
-
-    await updateArtifact(store, manifest.id, { title: 'v2', html: '<h1>v2</h1>' })
-    expect(await readArtifact(store, manifest.id)).toMatchObject({
+    expect(await readArtifact(store, manifest.id)).toEqual({
       ok: true,
-      value: { manifest: { title: 'v2' }, html: '<h1>v2</h1>' }
+      value: { manifest, html: '<h1>v1</h1>' }
+    })
+
+    const updated = await updateArtifact(store, manifest.id, { title: 'v2', html: '<h1>v2</h1>' })
+    if (!updated.ok) throw new Error(`update failed: ${JSON.stringify(updated.error)}`)
+    expect(updated.value.title).toBe('v2')
+    expect(await readArtifact(store, manifest.id)).toEqual({
+      ok: true,
+      value: { manifest: updated.value, html: '<h1>v2</h1>' }
     })
   })
 

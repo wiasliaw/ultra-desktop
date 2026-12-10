@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 
@@ -147,11 +147,31 @@ async function writeArtifact(
     tempPath: join(dir, `${name}.${randomUUID()}.tmp`),
     data
   }))
+  const htmlPath = join(dir, HTML_FILE)
+  const backupPath = join(dir, `${HTML_FILE}.${randomUUID()}.tmp`)
+  const hasBackup = html !== undefined && (await linkIfExists(htmlPath, backupPath))
+  let renamed = 0
   try {
     for (const file of files) await writeFile(file.tempPath, file.data, { flush: true })
-    for (const file of files) await rename(file.tempPath, file.path)
+    for (const file of files) {
+      await rename(file.tempPath, file.path)
+      renamed += 1
+    }
   } catch (error) {
+    if (hasBackup && renamed > 0) await rename(backupPath, htmlPath)
     await Promise.all(files.map((file) => rm(file.tempPath, { force: true })))
+    throw error
+  } finally {
+    await rm(backupPath, { force: true })
+  }
+}
+
+async function linkIfExists(path: string, linkPath: string): Promise<boolean> {
+  try {
+    await link(path, linkPath)
+    return true
+  } catch (error) {
+    if (isMissingFile(error)) return false
     throw error
   }
 }
