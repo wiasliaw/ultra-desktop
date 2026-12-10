@@ -1,6 +1,10 @@
+import { AGENT_RUNNER_PACKAGE_NAME } from '@ultra-desktop/agent-runner'
+import { GATEWAY_PACKAGE_NAME } from '@ultra-desktop/mcp-gateway'
 import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { userDataOverride } from './user-data'
+
+console.log(`Loaded ${GATEWAY_PACKAGE_NAME} and ${AGENT_RUNNER_PACKAGE_NAME}`)
 
 const userDataDir = userDataOverride(process.env)
 if (userDataDir) {

@@ -6,7 +6,8 @@
     "dev": "pnpm --filter ultra-desktop dev",
     "build": "pnpm --filter ultra-desktop build",
     "test": "pnpm -r --no-bail test",
-    "test:e2e": "pnpm --filter ultra-desktop test:e2e"
+    "test:e2e": "pnpm --filter ultra-desktop test:e2e",
+    "typecheck": "pnpm -r --no-bail typecheck"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
