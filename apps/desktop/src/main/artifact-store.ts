@@ -46,10 +46,15 @@ export async function createArtifact(
 ): Promise<Result<ArtifactManifest>> {
   const id = randomUUID()
   const now = new Date().toISOString()
-  const { html, ...fields } = content
-  const manifest = parseManifest(store, id, { ...fields, id, createdAt: now, updatedAt: now })
+  const manifest = parseManifest(store, id, {
+    id,
+    title: content.title,
+    createdAt: now,
+    updatedAt: now,
+    dataSources: content.dataSources
+  })
   if (!manifest.ok) return manifest
-  await writeArtifact(store, manifest.value, html)
+  await writeArtifact(store, manifest.value, content.html)
   return manifest
 }
 
@@ -60,14 +65,14 @@ export async function updateArtifact(
 ): Promise<Result<ArtifactManifest>> {
   const current = await readManifest(store, id)
   if (!current.ok) return current
-  const { html, ...fields } = changes
   const manifest = parseManifest(store, id, {
     ...current.value,
-    ...fields,
+    title: changes.title ?? current.value.title,
+    dataSources: changes.dataSources ?? current.value.dataSources,
     updatedAt: new Date().toISOString()
   })
   if (!manifest.ok) return manifest
-  await writeArtifact(store, manifest.value, html)
+  await writeArtifact(store, manifest.value, changes.html)
   return manifest
 }
 
