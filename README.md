@@ -1,25 +1,25 @@
 # Ultra Desktop
 
-Ultra Desktop 是 macOS 桌面應用程式，使用 Electron、React、TypeScript 與 Vite。
+Ultra Desktop is a macOS desktop app built with Electron, React, TypeScript, and Vite.
 
-這個 repo 是公開的。目前沒有分支保護（branch protection）。commit 與 PR 的規則見 [AGENTS.md](AGENTS.md)。
+This repo is public. It has no branch protection at the moment. See [AGENTS.md](AGENTS.md) for the commit and PR rules.
 
-## 本機指令
+## Local commands
 
-先執行 `pnpm install` 安裝相依套件。
+Run `pnpm install` first to install the dependencies.
 
-| 指令 | 用途 |
+| Command | Purpose |
 | --- | --- |
-| `pnpm dev` | 啟動應用程式 |
-| `pnpm test` | 執行單元測試（Vitest） |
-| `pnpm test:e2e` | 建置應用程式，再用 Playwright 執行 Electron 整合測試 |
+| `pnpm dev` | Start the app |
+| `pnpm test` | Run the unit tests (Vitest) |
+| `pnpm test:e2e` | Build the app, then run the Electron integration tests with Playwright |
 
-`pnpm install` 不會下載 Electron 執行檔。`pnpm dev` 與 `pnpm test:e2e` 在第一次啟動時下載。
+`pnpm install` does not download the Electron binary. `pnpm dev` and `pnpm test:e2e` download it on the first launch.
 
 ## CI
 
-GitHub Actions 在 macOS 上執行三個 job：
+GitHub Actions runs three jobs on macOS:
 
-- `unit-test`：執行 `pnpm test`。
-- `e2e-test`：執行 `pnpm test:e2e`。
-- `secret-scan`：用 gitleaks 掃描整個 git 歷史，找到 secret 就失敗。
+- `unit-test`: runs `pnpm test`.
+- `e2e-test`: runs `pnpm test:e2e`.
+- `secret-scan`: scans the full git history with gitleaks and fails when it finds a secret.
