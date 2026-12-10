@@ -14,7 +14,7 @@ Ultra Desktop 是 macOS 桌面應用程式，使用 Electron、React、TypeScrip
 | `pnpm test` | 執行單元測試（Vitest） |
 | `pnpm test:e2e` | 建置應用程式，再用 Playwright 執行 Electron 整合測試 |
 
-Electron 套件沒有安裝腳本，`pnpm install` 不會下載 Electron 執行檔。第一次執行 `pnpm dev` 之前，先執行 `node node_modules/electron/install.js`。`pnpm test:e2e` 啟動 Electron 時會自動下載。
+`pnpm install` 不會下載 Electron 執行檔。`pnpm dev` 與 `pnpm test:e2e` 在第一次啟動時下載。
 
 ## CI
 
