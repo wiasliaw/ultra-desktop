@@ -34,7 +34,7 @@ let store: ArtifactStore
 beforeEach(async () => {
   store = {
     userDataDir: await mkdtemp(join(tmpdir(), 'artifact-store-')),
-    isAllowedReadTool: (connector, tool) => connector === 'linear' && READ_TOOLS.includes(tool)
+    isAllowedReadTool: (_, tool) => READ_TOOLS.includes(tool)
   }
 })
 
