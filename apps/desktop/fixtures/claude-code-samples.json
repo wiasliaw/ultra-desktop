@@ -1,0 +1,27 @@
+{
+  "version": {
+    "args": [
+      "--version"
+    ],
+    "exitCode": 0,
+    "stdout": "2.1.340 (Claude Code)\n"
+  },
+  "authStatusLoggedIn": {
+    "args": [
+      "auth",
+      "status",
+      "--json"
+    ],
+    "exitCode": 0,
+    "stdout": "{\n  \"loggedIn\": true,\n  \"authMethod\": \"claude.ai\",\n  \"apiProvider\": \"firstParty\",\n  \"analyticsDisabled\": false,\n  \"projectsDirectory\": \"~/.claude/projects\",\n  \"configDirectory\": \"~/.claude\",\n  \"loginExpiresAt\": \"2027-01-04T15:35:22.109Z\",\n  \"consoleProfileSignInOffered\": true,\n  \"email\": \"<redacted>\",\n  \"orgId\": \"<redacted>\",\n  \"orgName\": \"<redacted>\",\n  \"subscriptionType\": \"max\",\n  \"storedClaudeAiLogin\": true,\n  \"planTier\": \"max_5x\",\n  \"storedLoginOrganizationUuid\": \"<redacted>\"\n}\n"
+  },
+  "authStatusLoggedOut": {
+    "args": [
+      "auth",
+      "status",
+      "--json"
+    ],
+    "exitCode": 1,
+    "stdout": "{\n  \"loggedIn\": false,\n  \"authMethod\": \"none\",\n  \"apiProvider\": \"firstParty\",\n  \"analyticsDisabled\": false,\n  \"projectsDirectory\": \"~/.claude/projects\",\n  \"configDirectory\": \"~/.claude\",\n  \"loginExpiresAt\": null,\n  \"consoleProfileSignInOffered\": true\n}\n"
+  }
+}
