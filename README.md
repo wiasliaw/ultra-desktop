@@ -6,20 +6,20 @@ Ultra Desktop 是 macOS 桌面應用程式，使用 Electron、React、TypeScrip
 
 ## 本機指令
 
-先執行 `npm ci` 安裝相依套件。
+先執行 `pnpm install` 安裝相依套件。
 
 | 指令 | 用途 |
 | --- | --- |
-| `npm run dev` | 啟動應用程式 |
-| `npm test` | 執行單元測試（Vitest） |
-| `npm run test:e2e` | 建置應用程式，再用 Playwright 執行 Electron 整合測試 |
+| `pnpm dev` | 啟動應用程式 |
+| `pnpm test` | 執行單元測試（Vitest） |
+| `pnpm test:e2e` | 建置應用程式，再用 Playwright 執行 Electron 整合測試 |
 
-npm 設定 `ignore-scripts=true` 時，`npm ci` 不會下載 Electron。這時執行 `node node_modules/electron/install.js`。
+Electron 套件沒有安裝腳本，`pnpm install` 不會下載 Electron 執行檔。第一次執行 `pnpm dev` 之前，先執行 `node node_modules/electron/install.js`。`pnpm test:e2e` 啟動 Electron 時會自動下載。
 
 ## CI
 
 GitHub Actions 在 macOS 上執行三個 job：
 
-- `unit-test`：執行 `npm test`。
-- `e2e-test`：執行 `npm run test:e2e`。
+- `unit-test`：執行 `pnpm test`。
+- `e2e-test`：執行 `pnpm test:e2e`。
 - `secret-scan`：用 gitleaks 掃描整個 git 歷史，找到 secret 就失敗。

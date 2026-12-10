@@ -26,5 +26,6 @@
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
-  }
+  },
+  "packageManager": "pnpm@10.34.7"
 }
