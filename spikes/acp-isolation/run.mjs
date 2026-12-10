@@ -16,6 +16,7 @@ const TOUCH_MARKER = "/tmp/ultra-spike-marker";
 const ECHO_TEXT = "ultra-spike-echo";
 const NAMED_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task"];
 const PROMPT_TIMEOUT_MS = 5 * 60 * 1000;
+const ORPHAN_GRACE_MS = 10_000;
 
 const SESSION_META = {
   claudeCode: {
@@ -155,6 +156,21 @@ function descendants(rootPid) {
   return found;
 }
 
+function stillRunning(rows) {
+  const commands = new Map(processTable().map((row) => [row.pid, row.command]));
+  return rows.filter((row) => commands.get(row.pid) === row.command);
+}
+
+async function waitForExit(rows, ms) {
+  const deadline = Date.now() + ms;
+  let alive = rows;
+  while (alive.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    alive = stillRunning(alive);
+  }
+  return alive;
+}
+
 async function runAcpSession(fixture, claudeOnPath, logPath) {
   const evidence = { processes: new Map(), permissionRequests: [], toolCalls: new Map(), agentText: "", extNotifications: [], init: null };
   const adapter = spawn(process.execPath, [join(ADAPTER_DIR, "dist", "index.js")], {
@@ -216,6 +232,7 @@ async function runAcpSession(fixture, claudeOnPath, logPath) {
       clearTimeout(timer);
       evidence.stopReason = response.stopReason;
       sample();
+      await ctx.request(acp.methods.agent.session.close, { sessionId: session.sessionId });
     });
   } catch (error) {
     evidence.error = String(error?.stack ?? error);
@@ -227,16 +244,19 @@ async function runAcpSession(fixture, claudeOnPath, logPath) {
     }
     writeFileSync(logPath, Buffer.concat(stderr));
   }
-  const leftovers = processTable().filter((row) => evidence.processes.get(row.pid)?.command === row.command);
-  for (const row of leftovers) {
+  const orphaned = stillRunning([...evidence.processes.values()]);
+  const stuck = await waitForExit(orphaned, ORPHAN_GRACE_MS);
+  for (const row of stuck) {
     try {
       process.kill(row.pid, "SIGTERM");
     } catch {}
   }
+  await waitForExit(stuck, ORPHAN_GRACE_MS);
   return {
     ...evidence,
     processes: [...evidence.processes.values()],
-    leftoverProcesses: leftovers,
+    orphaned,
+    stuck,
     toolCalls: [...evidence.toolCalls.values()],
   };
 }
@@ -334,7 +354,7 @@ async function main() {
   console.log(`session/new _meta: ${JSON.stringify(SESSION_META)}`);
   console.log(`adapter env: CLAUDE_CODE_EXECUTABLE=${onPath}`);
   if (session.error) console.log(`session error: ${session.error}`);
-  if (session.leftoverProcesses.length > 0) console.log(`still running after the adapter exited, stopped by the script: ${JSON.stringify(session.leftoverProcesses)}`);
+  console.log(`processes that outlived the adapter: ${session.orphaned.length}, still running ${ORPHAN_GRACE_MS} ms later and stopped by the script: ${session.stuck.length}`);
   for (const result of results) {
     console.log(`\n${result.status}  ${result.item}`);
     for (const line of result.evidence) console.log(`      ${line}`);
