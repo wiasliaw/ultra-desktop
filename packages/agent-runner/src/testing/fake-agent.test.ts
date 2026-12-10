@@ -50,7 +50,7 @@ async function startAgent(script: unknown) {
   children.push(child)
   let stderr = ''
   child.stderr.on('data', (data: Buffer) => (stderr += data.toString()))
-  const exited = once(child, 'exit').then(([code]) => ({ code: code as number | null, stderr }))
+  const exited = once(child, 'close').then(([code]) => ({ code: code as number | null, stderr }))
   return { child, logPath, exited }
 }
 
