@@ -4,14 +4,30 @@ Ultra Desktop is a macOS desktop app built with Electron, React, TypeScript, and
 
 This repo is public. It has no branch protection at the moment. See [AGENTS.md](AGENTS.md) for the commit and PR rules.
 
+## Repo layout
+
+The repo is a pnpm workspace.
+
+```
+pnpm-workspace.yaml
+package.json              workspace root: scripts and shared dev tooling only
+apps/desktop/             the Electron app
+packages/mcp-gateway/     MCP gateway package
+packages/agent-runner/    agent runner package
+```
+
+Code in `packages/**` must not import `electron` or files under `apps/**`. The `typecheck` command enforces this rule. See [AGENTS.md](AGENTS.md) for the full package rules.
+
 ## Local commands
 
-Run `pnpm install` first to install the dependencies.
+Run `pnpm install` first to install the dependencies. Run each command from the repo root.
 
 | Command | Purpose |
 | --- | --- |
 | `pnpm dev` | Start the app |
-| `pnpm test` | Run the unit tests (Vitest) |
+| `pnpm build` | Build the app into `apps/desktop/out` |
+| `pnpm test` | Run the unit tests (Vitest) of all workspace packages |
+| `pnpm typecheck` | Type-check each package in `packages/` |
 | `pnpm test:e2e` | Build the app, then run the Electron integration tests with Playwright |
 
 `pnpm install` does not download the Electron binary. `pnpm dev` and `pnpm test:e2e` download it on the first launch.
@@ -20,6 +36,6 @@ Run `pnpm install` first to install the dependencies.
 
 GitHub Actions runs three jobs on macOS:
 
-- `unit-test`: runs `pnpm test`.
+- `unit-test`: runs `pnpm typecheck` and `pnpm test`.
 - `e2e-test`: runs `pnpm test:e2e`.
 - `secret-scan`: scans the full git history with gitleaks and fails when it finds a secret.
