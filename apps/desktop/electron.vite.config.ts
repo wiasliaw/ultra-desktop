@@ -3,6 +3,9 @@ import { defineConfig } from 'electron-vite'
 
 export default defineConfig({
   main: {},
+  preload: {
+    build: { rolldownOptions: { output: { format: 'cjs' } } }
+  },
   renderer: {
     plugins: [react()]
   }
