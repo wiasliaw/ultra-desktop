@@ -14,6 +14,7 @@ package.json              workspace root: scripts and shared dev tooling only
 apps/desktop/             the Electron app
 packages/mcp-gateway/     MCP gateway package
 packages/agent-runner/    agent runner package
+spikes/                   experiments outside the workspace, each with its own README
 ```
 
 Code in `packages/**` must not import `electron` or files under `apps/**`. The `typecheck` command enforces this rule. See [AGENTS.md](AGENTS.md) for the full package rules.
