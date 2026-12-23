@@ -14,7 +14,7 @@ import {
   type McpGateway
 } from '@ultra-desktop/mcp-gateway'
 import { mkdir } from 'node:fs/promises'
-import { emptyChat, reduceChat, type ApprovalDecision, type ChatEvent, type ChatItem, type ChatState } from '../shared/chat'
+import { emptyChat, reduceChat, type ApprovalDecision, type ChatEvent, type ChatItem, type ChatState, type ChatStatus } from '../shared/chat'
 
 export const HOST_SERVER_NAME = 'ultra'
 const HOST_DISPLAY_NAME = 'Ultra Desktop'
@@ -56,6 +56,7 @@ export function createChatService(options: ChatServiceOptions): ChatService {
   let textId: string | undefined
   const approvals = new Map<string, (decision: ApprovalDecision) => void>()
 
+  const status = (): ChatStatus => state.status
   const nextId = (prefix: string) => `${prefix}-${++counter}`
 
   function dispatch(event: ChatEvent): void {
@@ -86,7 +87,7 @@ export function createChatService(options: ChatServiceOptions): ChatService {
   async function authorizeCall(call: AgentToolCall): Promise<boolean> {
     const current = live
     if (!current) return false
-    if (call.info?.annotations?.readOnlyHint === true) return true
+    if (call.source === 'host' || call.info?.annotations?.readOnlyHint === true) return true
     const key = `${call.server}\n${call.tool}`
     if (current.allowedForChat.has(key)) return true
     dispatch({ type: 'tool-status', id: call.callId, status: 'awaiting-approval' })
@@ -171,7 +172,7 @@ export function createChatService(options: ChatServiceOptions): ChatService {
       try {
         const current = live ?? (await start(sendGeneration))
         if (!current || sendGeneration !== generation) return
-        if (state.status !== 'running') dispatch({ type: 'status', status: 'running' })
+        if (status() !== 'running') dispatch({ type: 'status', status: 'running' })
         await current.session.prompt(text, (update) => {
           if (sendGeneration !== generation) return
           if (update.type === 'message') {

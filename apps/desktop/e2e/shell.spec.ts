@@ -8,16 +8,18 @@ test('sidebar collapses and expands, and the choice survives a reload', async ({
   await expect(sidebar.getByRole('heading', { name: 'Artifacts' })).toBeVisible()
   await expect(sidebar.getByRole('heading', { name: 'Connectors' })).toBeVisible()
 
-  await window.getByRole('button', { name: 'Hide sidebar' }).click()
+  await window.getByRole('button', { name: 'Hide sidebar' }).press('Enter')
   await expect(sidebar).toBeHidden()
+  await expect(window.getByRole('button', { name: 'Show sidebar' })).toBeFocused()
   await expect.poll(async () => (await window.locator('aside').boundingBox())?.width).toBe(0)
 
   await window.reload()
   await expect(window.getByRole('button', { name: 'Show sidebar' })).toBeVisible()
   await expect(window.getByRole('complementary', { name: 'Sidebar' })).toBeHidden()
 
-  await window.getByRole('button', { name: 'Show sidebar' }).click()
+  await window.getByRole('button', { name: 'Show sidebar' }).press('Enter')
   await expect(window.getByRole('complementary', { name: 'Sidebar' })).toBeVisible()
+  await expect(window.getByRole('button', { name: 'Hide sidebar' })).toBeFocused()
 })
 
 test('the chat column reaches the right window edge while no artifact is open', async ({ electronApp, claudeBinDir }) => {

@@ -23,7 +23,7 @@ function createMainWindow(): void {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
-    minWidth: 900,
+    minWidth: 940,
     minHeight: 560,
     title: 'Ultra Desktop',
     titleBarStyle: 'hiddenInset',
