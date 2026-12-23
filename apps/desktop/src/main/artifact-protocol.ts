@@ -11,7 +11,7 @@ export function serveArtifacts(session: Session, store: ArtifactStore): void {
     const url = new URL(request.url)
     if (request.method !== 'GET' || url.pathname !== '/') return new Response(null, { status: 404 })
     const artifact = await readArtifact(store, url.hostname as ArtifactId)
-    if (!artifact.ok) return new Response(null, { status: 404 })
+    if (!artifact.ok || !('html' in artifact.value)) return new Response(null, { status: 404 })
     return new Response(renderArtifactDocument(artifact.value.html), {
       headers: {
         'content-type': 'text/html; charset=utf-8',

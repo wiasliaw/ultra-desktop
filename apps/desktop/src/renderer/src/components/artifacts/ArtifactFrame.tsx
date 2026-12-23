@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { ArtifactView } from '../../../../shared/artifacts'
+import type { HtmlArtifactView } from '../../../../shared/artifacts'
 
 interface CallToolMessage {
   readonly ultraArtifact: true
@@ -23,7 +23,7 @@ function isArtifactMessage(data: unknown): data is CallToolMessage | ErrorMessag
 // The frame has no API of its own. This component is its only link to the
 // app: it forwards tool calls for this artifact id and nothing else. The main
 // process decides whether the artifact can make the call.
-export function ArtifactFrame({ view, reloadKey, onError }: { view: ArtifactView; reloadKey: number; onError: (message: string) => void }) {
+export function ArtifactFrame({ view, reloadKey, onError }: { view: HtmlArtifactView; reloadKey: number; onError: (message: string) => void }) {
   const frame = useRef<HTMLIFrameElement>(null)
 
   useEffect(() => {

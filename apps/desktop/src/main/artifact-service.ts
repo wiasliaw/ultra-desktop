@@ -8,6 +8,7 @@ import type {
   OpenArtifactResult,
   ToolRefView
 } from '../shared/artifacts'
+import { UiSpecSchema, type UiSpec } from '../shared/artifact-ui'
 import { ARTIFACT_IFRAME_SANDBOX, artifactUrl } from './artifact-document'
 import {
   approveDeclaredTools,
@@ -20,30 +21,35 @@ import {
   toolKey,
   unapprovedTools,
   updateArtifact,
+  type Artifact,
   type ArtifactManifest,
   type ArtifactStore,
   type ToolRef
 } from './artifact-store'
+import { checkUi, UI_DESCRIPTION } from './artifact-ui'
 
 const MAX_HTML_BYTES = 512 * 1024
+const MAX_UI_BYTES = 64 * 1024
 
 const ToolRefInput = z.object({ connector: z.string().min(1), tool: z.string().min(1) })
 const CreateInput = z.object({
   title: z.string().trim().min(1).max(80),
-  html: z.string().min(1),
+  html: z.string().min(1).optional(),
+  ui: UiSpecSchema.optional(),
   tools: z.array(ToolRefInput).default([])
 })
 const UpdateInput = z.object({
   id: z.string().min(1),
   title: z.string().trim().min(1).max(80).optional(),
   html: z.string().min(1).optional(),
+  ui: UiSpecSchema.optional(),
   tools: z.array(ToolRefInput).optional()
 })
 
 const TOOL_REF_SCHEMA = {
   type: 'array',
   description:
-    'Every connector tool that the artifact calls with ultra.callTool. The user approves this list before the artifact can call anything. A call to a tool that is not in the list is refused.',
+    'Every connector tool that the artifact calls: with ultra.callTool in html, or as a source or a call in ui. The user approves this list before the artifact can call anything. A call to a tool that is not in the list is refused.',
   items: {
     type: 'object',
     properties: {
@@ -128,19 +134,39 @@ export function createArtifactService(options: {
     return undefined
   }
 
-  async function view(manifest: ArtifactManifest): Promise<ArtifactView> {
+  // A source runs without a click, on every open and after every call, so a
+  // tool that says it changes data must not be one.
+  async function checkSources(ui: UiSpec): Promise<string[]> {
+    const problems: string[] = []
+    for (const [index, { connector, tool }] of ui.data.entries()) {
+      const listed = await gateway.listTools(connector)
+      const info = listed.ok ? listed.value.find((candidate) => candidate.name === tool) : undefined
+      if (info?.annotations?.readOnlyHint === false) {
+        problems.push(`data.${index}: ${connector}/${tool} changes data, so it cannot be a source. Call it from a button, select or form.`)
+      }
+    }
+    return problems
+  }
+
+  async function checkSpec(ui: UiSpec, tools: readonly ToolRef[]): Promise<string | undefined> {
+    if (Buffer.byteLength(JSON.stringify(ui)) > MAX_UI_BYTES) return `The ui is larger than ${MAX_UI_BYTES / 1024} KB.`
+    const problems = [...checkUi(ui, tools), ...(await checkSources(ui))]
+    return problems.length === 0 ? undefined : `The ui is not valid. ${problems.join(' ')}`
+  }
+
+  async function view({ manifest, ...body }: Artifact): Promise<ArtifactView> {
     const approved = await readApprovedTools(store, manifest.id)
     const pending = new Set(unapprovedTools(manifest, approved).map(toolKey))
     const tools = await describeTools(manifest.tools)
-    return {
+    const base = {
       id: manifest.id,
       title: manifest.title,
       updatedAt: manifest.updatedAt,
-      src: artifactUrl(manifest.id, manifest.updatedAt),
-      sandbox: ARTIFACT_IFRAME_SANDBOX,
       tools,
       needsApproval: tools.filter((tool) => pending.has(toolKey(tool)))
     }
+    if ('ui' in body) return { ...base, kind: 'declarative', ui: body.ui }
+    return { ...base, kind: 'html', src: artifactUrl(manifest.id, manifest.updatedAt), sandbox: ARTIFACT_IFRAME_SANDBOX }
   }
 
   async function open(id: string): Promise<OpenArtifactResult> {
@@ -151,7 +177,7 @@ export function createArtifactService(options: {
         message: artifact.error.kind === 'not-found' ? 'This artifact no longer exists.' : 'This artifact is damaged and cannot open.'
       }
     }
-    return { ok: true, artifact: await view(artifact.value.manifest) }
+    return { ok: true, artifact: await view(artifact.value) }
   }
 
   const hostTools: HostTool[] = [
@@ -159,23 +185,27 @@ export function createArtifactService(options: {
       name: 'artifact_create',
       title: 'Create artifact',
       description:
-        'Create an artifact: a small interactive UI that opens in a panel next to the chat and stays in the app after the chat ends. Use it when the user wants a view, a form or a tool over their connected data. Returns the artifact id.',
+        'Create an artifact: a small interactive UI that opens in a panel next to the chat and stays in the app after the chat ends. Use it when the user wants a view, a form or a tool over their connected data. Give it either a ui, which the app draws with its own components, or html, your own page with its own script. Returns the artifact id.',
       inputSchema: {
         type: 'object',
         properties: {
           title: { type: 'string', description: 'A short name for the artifact, at most 80 characters.' },
+          ui: { type: 'object', description: UI_DESCRIPTION },
           html: { type: 'string', description: HTML_DESCRIPTION },
           tools: TOOL_REF_SCHEMA
         },
-        required: ['title', 'html'],
+        required: ['title'],
         additionalProperties: false
       },
       async handler(args) {
         const input = CreateInput.safeParse(args)
         if (!input.success) return inputError(input.error)
-        const problem = checkHtml(input.data.html) ?? (await validateTools(input.data.tools))
+        const { title, html, ui, tools } = input.data
+        const body = ui ? { ui } : html !== undefined ? { html } : undefined
+        if (!body || (ui && html !== undefined)) return textResult('Pass either ui or html.', true)
+        const problem = checkHtml(html) ?? (await validateTools(tools)) ?? (ui && (await checkSpec(ui, tools)))
         if (problem) return textResult(problem, true)
-        const created = await createArtifact(store, input.data)
+        const created = await createArtifact(store, { title, tools, ...body })
         if (!created.ok) return textResult(describeStoreError(created.error), true)
         onAgentChange({ action: 'created', manifest: created.value })
         emit({ type: 'created', id: created.value.id })
@@ -186,12 +216,13 @@ export function createArtifactService(options: {
       name: 'artifact_update',
       title: 'Update artifact',
       description:
-        'Replace the title, the html or the declared tools of an existing artifact. Omit a field to keep it. When the new tool list adds a tool, the user approves again before the artifact can call it.',
+        'Replace the title, the content (ui or html) or the declared tools of an existing artifact. Omit a field to keep it. When the new tool list adds a tool, the user approves again before the artifact can call it.',
       inputSchema: {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'The artifact id from artifact_create or artifact_list.' },
           title: { type: 'string' },
+          ui: { type: 'object', description: 'The full new ui. Same rules as artifact_create.' },
           html: { type: 'string', description: 'The full new body. Same rules as artifact_create.' },
           tools: TOOL_REF_SCHEMA
         },
@@ -202,7 +233,15 @@ export function createArtifactService(options: {
         const input = UpdateInput.safeParse(args)
         if (!input.success) return inputError(input.error)
         const { id, ...changes } = input.data
-        const problem = checkHtml(changes.html) ?? (changes.tools ? await validateTools(changes.tools) : undefined)
+        if (changes.ui && changes.html !== undefined) return textResult('Pass either ui or html.', true)
+        const current = await readArtifact(store, id)
+        if (!current.ok && current.error.kind === 'not-found') return textResult(describeStoreError(current.error), true)
+        const ui = changes.ui ?? (current.ok && changes.html === undefined && 'ui' in current.value ? current.value.ui : undefined)
+        const tools = changes.tools ?? (current.ok ? current.value.manifest.tools : [])
+        const problem =
+          checkHtml(changes.html) ??
+          (changes.tools ? await validateTools(changes.tools) : undefined) ??
+          (ui && (changes.ui || changes.tools) ? await checkSpec(ui, tools) : undefined)
         if (problem) return textResult(problem, true)
         const updated = await updateArtifact(store, id, changes)
         if (!updated.ok) return textResult(describeStoreError(updated.error), true)
@@ -214,12 +253,12 @@ export function createArtifactService(options: {
     {
       name: 'artifact_list',
       title: 'List artifacts',
-      description: 'List the artifacts that exist in the app, with their ids, titles and declared tools.',
+      description: 'List the artifacts that exist in the app, with their ids, titles, kinds and declared tools.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
       async handler() {
         const artifacts = (await listArtifacts(store)).flatMap((entry) =>
-          entry.ok ? [{ id: entry.value.id, title: entry.value.title, updatedAt: entry.value.updatedAt, tools: entry.value.tools }] : []
+          entry.ok ? [{ id: entry.value.id, title: entry.value.title, kind: entry.value.kind, updatedAt: entry.value.updatedAt, tools: entry.value.tools }] : []
         )
         return textResult(JSON.stringify({ artifacts }))
       }

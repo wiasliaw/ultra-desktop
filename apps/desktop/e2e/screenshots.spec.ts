@@ -1,7 +1,8 @@
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { samples, writeFakeClaude } from '../fixtures/fake-claude'
-import { addConnector, approveAuthorizationInBrowser, leaveAuthorizationPending, noteTools, pointerReaches, readyClaude, send, test } from './fixtures'
+import { NOTES_UI_BOARD, TASKS_UI_BOARD } from './declarative-boards'
+import { addConnector, approveAuthorizationInBrowser, leaveAuthorizationPending, noteTools, pointerReaches, readyClaude, sampleTasks, send, taskTools, test } from './fixtures'
 import { NOTES_BOARD } from './notes-board'
 import type { ElectronApplication, Page } from '@playwright/test'
 
@@ -179,5 +180,65 @@ test.describe('with the AI account ready', () => {
     await window.getByRole('button', { name: 'Hide sidebar' }).click()
     await window.getByRole('button', { name: 'Show sidebar' }).waitFor()
     await shot(window, 'artifact-sidebar-collapsed')
+  })
+
+  test('declarative notes screenshots', async ({ electronApp, window, agent, startMcpServer }) => {
+    const notes = await startMcpServer({
+      name: 'notes',
+      title: 'Notes',
+      tools: noteTools([
+        { id: 1, title: 'Buy milk', body: 'Two litres, semi-skimmed' },
+        { id: 2, title: 'Call the plumber', body: 'The kitchen tap drips' }
+      ])
+    })
+    await approveAuthorizationInBrowser(electronApp)
+    await addConnector(window, notes.mcpUrl)
+    await window.getByRole('button', { name: 'Remove Notes' }).waitFor()
+
+    await agent.script([
+      { type: 'callTool', server: 'notes', tool: 'list_notes' },
+      { type: 'callTool', server: 'ultra', tool: 'artifact_create', arguments: NOTES_UI_BOARD },
+      { type: 'say', text: 'I built **Notes board**. It lists your notes and has a form that adds a note.' },
+      { type: 'end' }
+    ])
+    await send(window, 'Build me a board for my notes, with a form to add one')
+    const panel = window.getByRole('complementary', { name: 'Artifact' })
+    await panel.getByRole('button', { name: 'Allow', exact: true }).click()
+    await panel.getByText('Call the plumber').waitFor()
+    await panel.getByRole('textbox', { name: 'Title' }).fill('Renew the passport')
+    await panel.getByRole('textbox', { name: 'Details' }).fill('Before March')
+    await panel.getByRole('button', { name: 'Add note' }).click()
+    await panel.getByText('Added “Renew the passport”').waitFor()
+    await window.getByRole('button', { name: 'Send' }).waitFor()
+    await window.mouse.move(0, 0)
+    await shot(window, 'declarative-notes-light')
+    await setAppearance(electronApp, window, 'dark')
+    await shot(window, 'declarative-notes-dark')
+  })
+
+  test('declarative tasks screenshots', async ({ electronApp, window, agent, startMcpServer }) => {
+    const tasks = await startMcpServer({ name: 'tasks', title: 'Tasks', tools: taskTools(sampleTasks()) })
+    await approveAuthorizationInBrowser(electronApp)
+    await addConnector(window, tasks.mcpUrl)
+    await window.getByRole('button', { name: 'Remove Tasks' }).waitFor()
+
+    await agent.script([
+      { type: 'callTool', server: 'tasks', tool: 'list_tasks' },
+      { type: 'callTool', server: 'ultra', tool: 'artifact_create', arguments: TASKS_UI_BOARD },
+      { type: 'say', text: 'I built **Task triage**. It lists your tasks, filters them, and changes their status.' },
+      { type: 'end' }
+    ])
+    await send(window, 'Build me a view to triage my tasks')
+    const panel = window.getByRole('complementary', { name: 'Artifact' })
+    await panel.getByRole('button', { name: 'Allow', exact: true }).click()
+    await panel.getByText('3 open · 2 done').waitFor()
+    await panel.getByRole('combobox', { name: 'Status of Renew the domain' }).click()
+    await window.getByRole('option', { name: 'Done' }).click()
+    await panel.getByText('2 open · 3 done').waitFor()
+    await window.getByRole('button', { name: 'Send' }).waitFor()
+    await window.mouse.move(0, 0)
+    await shot(window, 'declarative-tasks-light')
+    await setAppearance(electronApp, window, 'dark')
+    await shot(window, 'declarative-tasks-dark')
   })
 })

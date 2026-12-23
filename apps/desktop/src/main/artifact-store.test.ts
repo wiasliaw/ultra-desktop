@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UiSpec } from '../shared/artifact-ui'
 import {
   approveDeclaredTools,
   createArtifact,
@@ -205,6 +206,40 @@ describe('reading a stored manifest', () => {
       ok: false,
       error: { kind: 'invalid-manifest', id: manifest.id }
     })
+  })
+})
+
+describe('declarative artifacts', () => {
+  const ui: UiSpec = { data: [], view: [{ type: 'heading', text: 'Notes' }] }
+  const bodyFiles = async (id: string) => (await readdir(join(store.userDataDir, 'artifacts', id))).filter((name) => name !== 'manifest.json')
+
+  it('stores the spec beside the manifest and reads it back', async () => {
+    const created = await createArtifact(store, { title: 'Notes', ui, tools: [listNotes] })
+    if (!created.ok) throw new Error('create failed')
+
+    expect(created.value.kind).toBe('declarative')
+    expect(await bodyFiles(created.value.id)).toEqual(['ui.json'])
+    expect(await readArtifact(store, created.value.id)).toEqual({ ok: true, value: { manifest: created.value, ui } })
+  })
+
+  it('changes the kind when an update brings the other content, and keeps one content file', async () => {
+    const manifest = await create()
+
+    const declarative = await updateArtifact(store, manifest.id, { ui })
+    expect(declarative).toMatchObject({ ok: true, value: { kind: 'declarative' } })
+    expect(await bodyFiles(manifest.id)).toEqual(['ui.json'])
+
+    await updateArtifact(store, manifest.id, { html: '<h1>v2</h1>' })
+    expect(await bodyFiles(manifest.id)).toEqual(['index.html'])
+    expect(await readArtifact(store, manifest.id)).toMatchObject({ ok: true, value: { html: '<h1>v2</h1>' } })
+  })
+
+  it.each(['{ not json', '{"view":[{"type":"script"}]}'])('does not open a stored spec that is not valid: %s', async (text) => {
+    const created = await createArtifact(store, { title: 'Notes', ui, tools: [] })
+    if (!created.ok) throw new Error('create failed')
+    await writeFile(join(store.userDataDir, 'artifacts', created.value.id, 'ui.json'), text)
+
+    expect(await readArtifact(store, created.value.id)).toMatchObject({ ok: false, error: { kind: 'invalid-manifest' } })
   })
 })
 

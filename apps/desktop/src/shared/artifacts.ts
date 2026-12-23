@@ -1,3 +1,5 @@
+import type { UiSpec } from './artifact-ui'
+
 export interface ToolRefView {
   readonly connector: string
   readonly connectorName: string
@@ -18,12 +20,14 @@ export type ArtifactListEntry =
   | ({ readonly ok: true } & ArtifactSummary)
   | { readonly ok: false; readonly id: string }
 
-export interface ArtifactView extends ArtifactSummary {
-  readonly src: string
-  readonly sandbox: string
+interface ArtifactViewBase extends ArtifactSummary {
   readonly tools: readonly ToolRefView[]
   readonly needsApproval: readonly ToolRefView[]
 }
+
+export type HtmlArtifactView = ArtifactViewBase & { readonly kind: 'html'; readonly src: string; readonly sandbox: string }
+export type DeclarativeArtifactView = ArtifactViewBase & { readonly kind: 'declarative'; readonly ui: UiSpec }
+export type ArtifactView = HtmlArtifactView | DeclarativeArtifactView
 
 export type OpenArtifactResult = { readonly ok: true; readonly artifact: ArtifactView } | { readonly ok: false; readonly message: string }
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { link, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { UiSpecSchema, type UiSpec } from '../shared/artifact-ui'
 
 const ToolRefSchema = z.object({
   connector: z.string().min(1),
@@ -16,6 +17,7 @@ const ApprovalSchema = z.object({
 const ArtifactManifestSchema = z.object({
   id: z.uuid().brand<'ArtifactId'>(),
   title: z.string(),
+  kind: z.enum(['html', 'declarative']),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   tools: z.array(ToolRefSchema)
@@ -27,7 +29,10 @@ export type ToolRef = z.infer<typeof ToolRefSchema>
 
 export type ArtifactStore = { userDataDir: string }
 
-export type Artifact = { manifest: ArtifactManifest; html: string }
+/** What an artifact shows: a page that the agent wrote, or a spec that the app draws. */
+export type ArtifactBody = { html: string } | { ui: UiSpec }
+
+export type Artifact = { manifest: ArtifactManifest } & ArtifactBody
 
 export type ArtifactError =
   | { kind: 'not-found'; id: string }
@@ -35,10 +40,11 @@ export type ArtifactError =
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: ArtifactError }
 
-export type ArtifactContent = { title: string; html: string; tools: ToolRef[] }
+export type ArtifactContent = { title: string; tools: ToolRef[] } & ArtifactBody
+export type ArtifactChanges = { title?: string; tools?: ToolRef[]; html?: string; ui?: UiSpec }
 
 const MANIFEST_FILE = 'manifest.json'
-const HTML_FILE = 'index.html'
+const BODY_FILES = { html: 'index.html', declarative: 'ui.json' } as const
 const APPROVAL_FILE = 'approval.json'
 
 export async function createArtifact(
@@ -50,30 +56,32 @@ export async function createArtifact(
   const manifest = parseManifest(id, {
     id,
     title: content.title,
+    kind: 'ui' in content ? 'declarative' : 'html',
     createdAt: now,
     updatedAt: now,
     tools: content.tools
   })
   if (!manifest.ok) return manifest
-  await writeArtifact(store, manifest.value, content.html)
+  await writeArtifact(store, manifest.value, serializeBody(content))
   return manifest
 }
 
 export async function updateArtifact(
   store: ArtifactStore,
   id: string,
-  changes: Partial<ArtifactContent>
+  changes: ArtifactChanges
 ): Promise<Result<ArtifactManifest>> {
   const current = await readManifest(store, id)
   if (!current.ok) return current
   const manifest = parseManifest(id, {
     ...current.value,
     title: changes.title ?? current.value.title,
+    kind: changes.ui ? 'declarative' : changes.html !== undefined ? 'html' : current.value.kind,
     tools: changes.tools ?? current.value.tools,
     updatedAt: new Date().toISOString()
   })
   if (!manifest.ok) return manifest
-  await writeArtifact(store, manifest.value, changes.html)
+  await writeArtifact(store, manifest.value, serializeBody(changes))
   return manifest
 }
 
@@ -93,9 +101,27 @@ export async function listArtifacts(store: ArtifactStore): Promise<Result<Artifa
 export async function readArtifact(store: ArtifactStore, id: string): Promise<Result<Artifact>> {
   const manifest = await readManifest(store, id)
   if (!manifest.ok) return manifest
-  const html = await readTextFile(join(artifactsDir(store), id, HTML_FILE))
-  if (html === undefined) return { ok: false, error: { kind: 'not-found', id } }
-  return { ok: true, value: { manifest: manifest.value, html } }
+  const { kind } = manifest.value
+  const body = await readTextFile(join(artifactsDir(store), id, BODY_FILES[kind]))
+  if (body === undefined) return { ok: false, error: { kind: 'not-found', id } }
+  if (kind === 'html') return { ok: true, value: { manifest: manifest.value, html: body } }
+  const ui = parseUi(body)
+  if (!ui.success) return invalidManifest(id, [`${BODY_FILES.declarative} is not a valid spec`])
+  return { ok: true, value: { manifest: manifest.value, ui: ui.data } }
+}
+
+function parseUi(text: string) {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    raw = undefined
+  }
+  return UiSpecSchema.safeParse(raw)
+}
+
+function serializeBody({ html, ui }: { html?: string; ui?: UiSpec }): string | undefined {
+  return ui ? `${JSON.stringify(ui, null, 2)}\n` : html
 }
 
 export function toolKey(ref: ToolRef): string {
@@ -182,21 +208,22 @@ function parseManifest(id: string, raw: unknown): Result<ArtifactManifest> {
 async function writeArtifact(
   store: ArtifactStore,
   manifest: ArtifactManifest,
-  html: string | undefined
+  body: string | undefined
 ): Promise<void> {
   const dir = join(artifactsDir(store), manifest.id)
   await mkdir(dir, { recursive: true })
+  const bodyFile = BODY_FILES[manifest.kind]
   const files = [
-    ...(html === undefined ? [] : [{ name: HTML_FILE, data: html }]),
+    ...(body === undefined ? [] : [{ name: bodyFile, data: body }]),
     { name: MANIFEST_FILE, data: `${JSON.stringify(manifest, null, 2)}\n` }
   ].map(({ name, data }) => ({
     path: join(dir, name),
     tempPath: join(dir, `${name}.${randomUUID()}.tmp`),
     data
   }))
-  const htmlPath = join(dir, HTML_FILE)
-  const backupPath = join(dir, `${HTML_FILE}.${randomUUID()}.tmp`)
-  const hasBackup = html !== undefined && (await linkIfExists(htmlPath, backupPath))
+  const bodyPath = join(dir, bodyFile)
+  const backupPath = join(dir, `${bodyFile}.${randomUUID()}.tmp`)
+  const hasBackup = body !== undefined && (await linkIfExists(bodyPath, backupPath))
   let renamed = 0
   try {
     for (const file of files) await writeFile(file.tempPath, file.data, { flush: true })
@@ -204,8 +231,10 @@ async function writeArtifact(
       await rename(file.tempPath, file.path)
       renamed += 1
     }
+    const otherFile = BODY_FILES[manifest.kind === 'html' ? 'declarative' : 'html']
+    if (body !== undefined) await rm(join(dir, otherFile), { force: true })
   } catch (error) {
-    if (hasBackup && renamed > 0) await rename(backupPath, htmlPath)
+    if (hasBackup && renamed > 0) await rename(backupPath, bodyPath)
     await Promise.all(files.map((file) => rm(file.tempPath, { force: true })))
     throw error
   } finally {
