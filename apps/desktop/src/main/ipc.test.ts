@@ -32,12 +32,13 @@ describe('registerIpc', () => {
   it('refuses every call that does not come from the top frame of the app window', async () => {
     const gateway = spyService()
     const chat = spyService()
-    registerIpc({ gateway: gateway.service, chat: chat.service, env: {} })
+    const artifacts = spyService()
+    registerIpc({ gateway: gateway.service, chat: chat.service, artifacts: artifacts.service, env: {} })
 
     const invokable = Object.values(IpcChannel).filter((channel) => handlers.has(channel))
-    expect(invokable.length).toBeGreaterThan(8)
-    expect(invokable).toContain(IpcChannel.chatResolveApproval)
-    expect(invokable).toContain(IpcChannel.connectorsRemove)
+    expect(invokable.length).toBeGreaterThan(10)
+    expect(invokable).toContain(IpcChannel.artifactsCallTool)
+    expect(invokable).toContain(IpcChannel.artifactsApprove)
 
     const mainFrame = { name: 'app' }
     const artifactFrame = { name: 'artifact' }
@@ -47,9 +48,9 @@ describe('registerIpc', () => {
       // A frame that went away while the call travelled has no senderFrame.
       expect(() => handlers.get(channel)!({ senderFrame: null, sender: { mainFrame } }, 'a'), channel).toThrow()
     }
-    expect(gateway.calls() + chat.calls()).toBe(0)
+    expect(gateway.calls() + chat.calls() + artifacts.calls()).toBe(0)
 
-    await handlers.get(IpcChannel.connectorsList)!({ senderFrame: mainFrame, sender: { mainFrame } })
-    expect(gateway.calls()).toBe(1)
+    await handlers.get(IpcChannel.artifactsList)!({ senderFrame: mainFrame, sender: { mainFrame } })
+    expect(artifacts.calls()).toBe(1)
   })
 })

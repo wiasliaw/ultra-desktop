@@ -1,15 +1,20 @@
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createArtifact,
+  deleteArtifact,
+  isDeclared,
   listArtifacts,
+  readApprovedTools,
   readArtifact,
+  writeApprovedTools,
   updateArtifact,
   type ArtifactManifest,
   type ArtifactStore,
-  type DataSource
+  type ToolRef,
+  directChild
 } from './artifact-store'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -20,32 +25,35 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const { rename: realRename } =
   await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
 
-const READ_TOOLS = ['list_issues', 'get_issue']
-
-const issues: DataSource = {
-  key: 'openIssues',
-  connector: 'linear',
-  tool: 'list_issues',
-  args: { state: 'open' }
-}
+const listNotes: ToolRef = { connector: 'notes', tool: 'list_notes' }
+const createNote: ToolRef = { connector: 'notes', tool: 'create_note' }
 
 let store: ArtifactStore
+let sandbox: string
+let outside: string
 
+// The user data folder sits four levels inside a folder that belongs to this
+// test, with a file beside it. A path that climbs out of the artifacts folder
+// then lands inside the sandbox, where the test sees the damage. It must never
+// reach a folder that the test does not own: with the user data folder
+// directly in the temp folder, one broken id check deletes the temp folder of
+// the machine.
 beforeEach(async () => {
-  store = {
-    userDataDir: await mkdtemp(join(tmpdir(), 'artifact-store-')),
-    isAllowedReadTool: (_, tool) => READ_TOOLS.includes(tool)
-  }
+  sandbox = await mkdtemp(join(tmpdir(), 'artifact-store-'))
+  outside = join(sandbox, 'one', 'outside.txt')
+  store = { userDataDir: join(sandbox, 'one', 'two', 'three', 'user-data') }
+  await mkdir(store.userDataDir, { recursive: true })
+  await writeFile(outside, 'not an artifact')
 })
 
 afterEach(async () => {
   vi.useRealTimers()
   vi.mocked(rename).mockReset()
-  await rm(store.userDataDir, { recursive: true, force: true })
+  await rm(sandbox, { recursive: true, force: true })
 })
 
 async function create(html = '<h1>v1</h1>'): Promise<ArtifactManifest> {
-  const created = await createArtifact(store, { title: 'Open issues', html, dataSources: [issues] })
+  const created = await createArtifact(store, { title: 'Open issues', html, tools: [listNotes] })
   if (!created.ok) throw new Error(`create failed: ${JSON.stringify(created.error)}`)
   return created.value
 }
@@ -67,7 +75,7 @@ describe('createArtifact', () => {
   it('stores an artifact that list and read return unchanged', async () => {
     const manifest = await create('<h1>dashboard</h1>')
 
-    expect(manifest).toMatchObject({ title: 'Open issues', dataSources: [issues] })
+    expect(manifest).toMatchObject({ title: 'Open issues', tools: [listNotes] })
     expect(manifest.createdAt).toBe(manifest.updatedAt)
     expect(await listArtifacts(store)).toEqual([{ ok: true, value: manifest }])
     expect(await readArtifact(store, manifest.id)).toEqual({
@@ -76,11 +84,11 @@ describe('createArtifact', () => {
     })
   })
 
-  it.each<[string, DataSource[]]>([
-    ['a tool that is not an allowed read tool', [{ ...issues, tool: 'save_issue' }]],
-    ['two data sources with one key', [issues, { ...issues, tool: 'get_issue' }]]
-  ])('returns a validation error and stores nothing for %s', async (_, dataSources) => {
-    const created = await createArtifact(store, { title: 'Bad', html: '', dataSources })
+  it.each<[string, ToolRef[]]>([
+    ['a tool declared twice', [listNotes, { ...listNotes }]],
+    ['a tool without a connector', [{ connector: '', tool: 'list_notes' }]]
+  ])('returns a validation error and stores nothing for %s', async (_, tools) => {
+    const created = await createArtifact(store, { title: 'Bad', html: '', tools })
 
     expect(created).toMatchObject({ ok: false, error: { kind: 'invalid-manifest' } })
     expect(await listArtifacts(store)).toEqual([])
@@ -90,7 +98,7 @@ describe('createArtifact', () => {
     crashOnRename(2)
 
     await expect(
-      createArtifact(store, { title: 'Open issues', html: '<h1>v1</h1>', dataSources: [issues] })
+      createArtifact(store, { title: 'Open issues', html: '<h1>v1</h1>', tools: [listNotes] })
     ).rejects.toThrow('simulated crash')
 
     expect(await listArtifacts(store)).toEqual([])
@@ -165,13 +173,9 @@ describe('reading a stored manifest', () => {
   const omit = (field: string) => (raw: Record<string, unknown>) => {
     delete raw[field]
   }
-  const omitFromSource = (field: string) => (raw: Record<string, unknown>) => {
-    const [source] = raw.dataSources as Record<string, unknown>[]
-    delete source[field]
-  }
-  const setSource = (field: string, value: unknown) => (raw: Record<string, unknown>) => {
-    const [source] = raw.dataSources as Record<string, unknown>[]
-    source[field] = value
+  const omitFromTool = (field: string) => (raw: Record<string, unknown>) => {
+    const [ref] = raw.tools as Record<string, unknown>[]
+    delete ref[field]
   }
 
   it.each<[string, (raw: Record<string, unknown>) => void]>([
@@ -179,17 +183,13 @@ describe('reading a stored manifest', () => {
     ['title is missing', omit('title')],
     ['createdAt is missing', omit('createdAt')],
     ['updatedAt is missing', omit('updatedAt')],
-    ['dataSources is missing', omit('dataSources')],
-    ['a data source has no key', omitFromSource('key')],
-    ['a data source has no connector', omitFromSource('connector')],
-    ['a data source has no tool', omitFromSource('tool')],
-    ['a data source has no args', omitFromSource('args')],
-    ['connector is not linear', setSource('connector', 'github')],
-    ['tool does not pass isAllowedReadTool', setSource('tool', 'save_issue')],
+    ['tools is missing', omit('tools')],
+    ['a declared tool has no connector', omitFromTool('connector')],
+    ['a declared tool has no tool name', omitFromTool('tool')],
     [
-      'two data sources share a key',
+      'a tool is declared twice',
       (raw) => {
-        raw.dataSources = [issues, { ...issues, tool: 'get_issue' }]
+        raw.tools = [listNotes, listNotes]
       }
     ],
     [
@@ -217,5 +217,123 @@ describe('reading a stored manifest', () => {
       ok: false,
       error: { kind: 'invalid-manifest', id: manifest.id }
     })
+  })
+})
+
+const URL_A = 'http://127.0.0.1:1111/mcp'
+const approvedListNotes = { ...listNotes, url: URL_A }
+const approvedCreateNote = { ...createNote, url: URL_A }
+
+describe('approval', () => {
+  it('starts with no approval', async () => {
+    const manifest = await create()
+
+    expect(await readApprovedTools(store, manifest.id)).toBeUndefined()
+  })
+
+  it('stores the approved tools with the server that each one is on', async () => {
+    const manifest = await create()
+
+    expect(await writeApprovedTools(store, manifest.id, [approvedListNotes])).toEqual({ ok: true, value: [approvedListNotes] })
+    expect(await readApprovedTools(store, manifest.id)).toEqual([approvedListNotes])
+  })
+
+  it('keeps only tools that the manifest declares, once each', async () => {
+    const manifest = await create()
+
+    await writeApprovedTools(store, manifest.id, [approvedListNotes, approvedCreateNote, approvedListNotes])
+
+    expect(await readApprovedTools(store, manifest.id)).toEqual([approvedListNotes])
+  })
+
+  it('does not let an update or a create write the approval record', async () => {
+    const manifest = await create()
+    const updated = await updateArtifact(store, manifest.id, { tools: [listNotes, createNote], html: '<p>x</p>', title: 'x' })
+    if (!updated.ok) throw new Error('update failed')
+
+    expect(await readApprovedTools(store, manifest.id)).toBeUndefined()
+  })
+
+  it('treats a corrupt approval record, and one from before approvals named a server, as no approval', async () => {
+    const manifest = await create()
+    const approvalPath = join(store.userDataDir, 'artifacts', manifest.id, 'approval.json')
+    await writeApprovedTools(store, manifest.id, [approvedListNotes])
+
+    await writeFile(approvalPath, '{ not json')
+    expect(await readApprovedTools(store, manifest.id)).toBeUndefined()
+
+    await writeFile(approvalPath, JSON.stringify({ tools: [listNotes], approvedAt: new Date().toISOString() }))
+    expect(await readApprovedTools(store, manifest.id)).toBeUndefined()
+  })
+
+  it('returns not-found when it approves an artifact that does not exist', async () => {
+    const manifest = await create()
+    await rm(join(store.userDataDir, 'artifacts', manifest.id), { recursive: true })
+
+    expect(await writeApprovedTools(store, manifest.id, [approvedListNotes])).toEqual({ ok: false, error: { kind: 'not-found', id: manifest.id } })
+  })
+})
+
+describe('listArtifacts', () => {
+  it('reports an artifact that lost its page as damaged, so the user can delete it', async () => {
+    const manifest = await create()
+    await rm(join(store.userDataDir, 'artifacts', manifest.id, 'index.html'))
+
+    expect(await listArtifacts(store)).toMatchObject([{ ok: false, error: { kind: 'invalid-manifest', id: manifest.id } }])
+  })
+})
+
+describe('isDeclared', () => {
+  it('matches a tool by connector and name together', async () => {
+    const manifest = await create()
+
+    expect(isDeclared(manifest, listNotes)).toBe(true)
+    expect(isDeclared(manifest, createNote)).toBe(false)
+    expect(isDeclared(manifest, { connector: 'other', tool: 'list_notes' })).toBe(false)
+  })
+})
+
+describe('ids that are not artifact ids', () => {
+  // No id here climbs more than four levels, so every path stays in the sandbox.
+  it.each(['..', '../..', '../../..', '../../../..', '.', 'manifest.json', ''])('reads, approves and deletes nothing for %j', async (id) => {
+    const manifest = await create()
+
+    expect(await readArtifact(store, id)).toMatchObject({ ok: false, error: { kind: 'not-found' } })
+    expect(await writeApprovedTools(store, id, [approvedListNotes])).toMatchObject({ ok: false, error: { kind: 'not-found' } })
+    expect(await readApprovedTools(store, id)).toBeUndefined()
+    await deleteArtifact(store, id)
+
+    expect(await readArtifact(store, manifest.id)).toMatchObject({ ok: true })
+    expect(await readFile(outside, 'utf8')).toBe('not an artifact')
+  })
+
+  it('does not treat a folder with another name as an artifact, even with valid files in it', async () => {
+    const manifest = await create()
+    const artifacts = join(store.userDataDir, 'artifacts')
+    await cp(join(artifacts, manifest.id), join(artifacts, 'not-a-uuid'), { recursive: true })
+
+    expect(await readArtifact(store, 'not-a-uuid')).toMatchObject({ ok: false, error: { kind: 'not-found' } })
+    await deleteArtifact(store, 'not-a-uuid')
+
+    expect(await readFile(join(artifacts, 'not-a-uuid', 'manifest.json'), 'utf8')).toContain(manifest.id)
+  })
+
+  // This check only names paths. It deletes nothing, so it is safe to break.
+  it('accepts a path only when it is a direct child of the folder', () => {
+    const root = join(sandbox, 'root')
+    expect(directChild(root, 'child')).toBe(join(root, 'child'))
+    for (const name of ['..', '../..', '../sibling', '.', '', 'a/b', 'a/..', '/etc', `${root}/../x`]) {
+      expect(directChild(root, name), name).toBeUndefined()
+    }
+  })
+
+  it('deletes an artifact and its approval', async () => {
+    const manifest = await create()
+    await writeApprovedTools(store, manifest.id, [approvedListNotes])
+
+    await deleteArtifact(store, manifest.id)
+
+    expect(await listArtifacts(store)).toEqual([])
+    expect(await readApprovedTools(store, manifest.id)).toBeUndefined()
   })
 })

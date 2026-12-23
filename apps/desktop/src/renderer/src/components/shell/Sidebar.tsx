@@ -1,5 +1,5 @@
 import { PanelLeft } from 'lucide-react'
-import type { ReactNode, Ref } from 'react'
+import type { MouseEvent, ReactNode, Ref } from 'react'
 import { cn } from '@/lib/utils'
 import { IconButton } from './IconButton'
 
@@ -12,7 +12,7 @@ export function Sidebar({
   children
 }: {
   collapsed: boolean
-  onCollapse: () => void
+  onCollapse: (event: MouseEvent) => void
   collapseButtonRef: Ref<HTMLButtonElement>
   children: ReactNode
 }) {

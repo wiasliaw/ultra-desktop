@@ -1,4 +1,5 @@
 import { _electron as electron, type ElectronApplication } from '@playwright/test'
+import { SCRIPTED_LAUNCH_ARGS } from '../acceptance/env'
 import { startFakeMcpServer } from '@ultra-desktop/mcp-gateway/testing'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -26,7 +27,7 @@ test('stored credentials hold no plaintext token and survive a restart', async (
   const output: string[] = []
   const launch = async (): Promise<ElectronApplication> => {
     const electronApp = await electron.launch({
-      args: ['out-e2e/main.js'],
+      args: ['out-e2e/main.js', ...SCRIPTED_LAUNCH_ARGS],
       env: { ...process.env, ULTRA_USER_DATA_DIR: userDataDir }
     })
     electronApp.process().stdout?.on('data', (chunk) => output.push(String(chunk)))

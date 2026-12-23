@@ -2,6 +2,7 @@ import type { AddConnectorError, ConnectError, ConnectorStatus, McpGateway } fro
 import { BrowserWindow, clipboard, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import type { ApprovalDecision } from '../shared/chat'
 import { IpcChannel, type ActionResult, type ConnectorView } from '../shared/ultra-api'
+import type { ArtifactService } from './artifact-service'
 import type { ChatService } from './chat-service'
 import { checkClaudeStatus } from './claude-code'
 
@@ -29,7 +30,17 @@ function failure(error: AddConnectorError | ConnectError): ActionResult {
   return { ok: false, message: CONNECT_MESSAGES[error] }
 }
 
-export function registerIpc({ gateway, chat, env }: { gateway: McpGateway; chat: ChatService; env: NodeJS.ProcessEnv }): void {
+export function registerIpc({
+  gateway,
+  chat,
+  artifacts,
+  env
+}: {
+  gateway: McpGateway
+  chat: ChatService
+  artifacts: ArtifactService
+  env: NodeJS.ProcessEnv
+}): void {
   const handle = <Args extends unknown[], Result>(channel: string, handler: (...args: Args) => Result | Promise<Result>) => {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (event.senderFrame !== event.sender.mainFrame) throw new Error('This API is only available to the app window')
@@ -79,4 +90,22 @@ export function registerIpc({ gateway, chat, env }: { gateway: McpGateway; chat:
   handle(IpcChannel.chatResolveApproval, (callId: string, decision: ApprovalDecision) => {
     if (decision === 'allow-once' || decision === 'allow-chat' || decision === 'deny') chat.resolveApproval(String(callId), decision)
   })
+
+  handle(IpcChannel.artifactsList, () => artifacts.list())
+  handle(IpcChannel.artifactsOpen, (id: string) => artifacts.open(String(id)))
+  handle(IpcChannel.artifactsApprove, (id: string, version: string, shown: unknown) =>
+    artifacts.approve(
+      String(id),
+      String(version),
+      (Array.isArray(shown) ? shown : []).map((entry: Record<string, unknown> | null) => ({
+        connector: String(entry?.connector),
+        tool: String(entry?.tool),
+        url: String(entry?.url)
+      }))
+    )
+  )
+  handle(IpcChannel.artifactsRemove, (id: string) => artifacts.remove(String(id)))
+  handle(IpcChannel.artifactsCallTool, (id: string, connector: string, tool: string, args: unknown) =>
+    artifacts.callTool(String(id), String(connector), String(tool), args)
+  )
 }
