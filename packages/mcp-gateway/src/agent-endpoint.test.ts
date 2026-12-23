@@ -12,6 +12,7 @@ import {
   type ToolResult
 } from './index.ts'
 import { addConnector, createFixture } from './testing/gateway-fixture.ts'
+import { acceptsConnections } from './testing/listen.ts'
 
 const greet: HostTool = {
   name: 'greet',
@@ -97,6 +98,15 @@ describe('servers', () => {
   })
 })
 
+it('does not start when a connector has the name of the host server', async () => {
+  const { gateway, startServer, log } = createFixture()
+  await addConnector(gateway, await startServer('Ultra'))
+
+  await expect(startAgentEndpoint({ gateway, hostServer: { name: 'ultra', tools: [] }, log })).rejects.toThrow(
+    'The connector id "ultra" is reserved for the host server.'
+  )
+})
+
 describe('access', () => {
   async function post(url: string, headers: Record<string, string>): Promise<number | undefined> {
     return new Promise((resolve, reject) => {
@@ -162,13 +172,12 @@ describe('access', () => {
 
   it('ends with close', async () => {
     const { endpoint, servers } = await setup(approve)
-    const { url, headers } = servers[0]!
-    const authorization = headers[0]!.value
-    expect(await post(url, { authorization })).toBe(200)
+    const { url } = servers[0]!
+    expect(await acceptsConnections(url)).toBe(true)
 
     await endpoint.close()
 
-    await expect(post(url, { authorization })).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+    expect(await acceptsConnections(url)).toBe(false)
   })
 
   it('ends with close while a call still waits for its approval', async () => {
@@ -258,28 +267,37 @@ describe('connector tools', () => {
     expect(notes.calls).toEqual([])
   })
 
-  it('report a connector that needs a new sign-in, and one that is gone', async () => {
-    let beforeForward = async () => {}
-    const { call, connect, gateway, notes, events } = await setup(async () => {
-      await beforeForward()
-      return true
-    })
+  it('tell the agent when the connector needs a new sign-in', async () => {
+    const { call, notes, events } = await setup(approve)
     notes.rejectRefresh = true
     notes.failNextMcpRequests(1)
 
-    const signedOut = await call('notes', 'create_note', {})
-    expect(signedOut.isError).toBe(true)
-    expect(textOf(signedOut)).toContain('Ask the user to reconnect it in the app')
+    const result = await call('notes', 'create_note', {})
 
-    await connect('tasks')
-    beforeForward = () => gateway.remove('tasks')
-    const gone = await call('tasks', 'create_task', {})
-    expect(gone.isError).toBe(true)
-    expect(textOf(gone)).toContain('Unknown connector')
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('Ask the user to reconnect it in the app')
+    expect(events.at(-1)).toMatchObject({ type: 'finished', outcome: 'failed', message: textOf(result) })
+  })
 
-    expect(summary(events).filter(([type]) => type === 'finished')).toEqual([
-      ['finished', 'notes', 'create_note', 'failed'],
-      ['finished', 'tasks', 'create_task', 'failed']
+  it.each([
+    ['is removed', false],
+    ['is replaced by another server with the same id', true]
+  ])('are not sent when the connector %s while the call waits for approval', async (_, replaced) => {
+    const { startServer, call, gateway, notes, events } = await setup(async () => {
+      await gateway.remove('notes')
+      if (replaced) expect(await addConnector(gateway, other)).toBe('notes')
+      return true
+    })
+    const other = await startServer('Notes')
+
+    const result = await call('notes', 'create_note', { title: 'for the first server' })
+
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe('The connector changed while the call waited for approval.')
+    expect([...notes.calls, ...other.calls]).toEqual([])
+    expect(summary(events)).toEqual([
+      ['started', 'notes', 'create_note'],
+      ['finished', 'notes', 'create_note', 'failed']
     ])
   })
 })
@@ -340,6 +358,8 @@ it('no event, tool result or log line holds the endpoint token or an upstream to
   const { call, issuedSecrets, leakedSecrets, bearerTokens, outputs, notes } = await setup(approve)
   await call('notes', 'create_note', {})
   await call('ultra', 'greet', { name: 'Ada' })
+  notes.echoTokenInNextMcpRequest()
+  await call('notes', 'create_note', {})
   notes.rejectRefresh = true
   notes.failNextMcpRequests(1)
   await call('notes', 'create_note', {})

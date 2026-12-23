@@ -69,6 +69,9 @@ export async function startAgentEndpoint(options: {
   readonly log: Logger
 }): Promise<AgentEndpoint> {
   const { gateway, hostServer, authorizeCall = async () => false, onToolEvent, log } = options
+  if ((await gateway.list()).some(({ id }) => id === hostServer.name)) {
+    throw new Error(`The connector id "${hostServer.name}" is reserved for the host server.`)
+  }
   const bearerToken = randomBytes(32).toString('base64url')
   const listings = new Map<string, { readonly url: string; readonly tools: readonly ToolInfo[] }>()
 
@@ -141,6 +144,8 @@ export async function startAgentEndpoint(options: {
         const decision = await Promise.race([authorize(call), aborted(cancelled)])
         if (decision === 'aborted') return failed('The agent cancelled the tool call.')
         if (!decision) return { outcome: 'denied', message: 'The tool call was denied by the user.' }
+        const current = (await gateway.list()).find((connector) => connector.id === id)
+        if (current?.url !== url) return failed('The connector changed while the call waited for approval.')
         const result = await gateway.callTool(id, call.tool, call.args)
         return result.ok ? completed(result.value) : failed(explain(result.error))
       }
