@@ -1,5 +1,5 @@
 import { _electron as electron, type ElectronApplication } from '@playwright/test'
-import { startFakeOAuthServer } from '@ultra-desktop/mcp-gateway/testing'
+import { startFakeMcpServer } from '@ultra-desktop/mcp-gateway/testing'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +22,7 @@ async function filesContaining(files: string[], needle: string): Promise<string[
 }
 
 test('stored credentials hold no plaintext token and survive a restart', async ({ userDataDir }) => {
-  const server = await startFakeOAuthServer()
+  const server = await startFakeMcpServer({ name: 'Notes', tools: [{ name: 'list_notes', handler: () => ['a note'] }] })
   const output: string[] = []
   const launch = async (): Promise<ElectronApplication> => {
     const electronApp = await electron.launch({
@@ -35,36 +35,42 @@ test('stored credentials hold no plaintext token and survive a restart', async (
   }
 
   try {
+    const connector = { id: 'notes', name: 'Notes', url: server.mcpUrl }
     const first = await launch()
-    const connected = await first.evaluate(
-      (_electron, mcpUrl) => (globalThis as HarnessGlobal).gatewayHarness.connect(mcpUrl),
+    const added = await first.evaluate(
+      (_electron, mcpUrl) => (globalThis as HarnessGlobal).gatewayHarness.add(mcpUrl),
       server.mcpUrl
     )
     await first.close()
 
-    const [issued] = server.tokenResponses
-    expect(issued).toBeDefined()
-    expect(connected).toEqual({ result: { ok: true }, accessToken: issued!.access_token, mockKeychain: false })
+    expect(added).toEqual({ result: { ok: true, connector }, mockKeychain: false })
+    expect(server.tokenResponses).toHaveLength(1)
+    const { access_token, refresh_token } = server.tokenResponses[0]!
 
     const storeFiles = await filesUnder(join(userDataDir, 'secrets'))
     expect(storeFiles).toHaveLength(1)
     const allFiles = await filesUnder(userDataDir)
-    for (const token of [issued!.access_token, issued!.refresh_token]) {
-      expect(await filesContaining(storeFiles, token)).toEqual([])
+    expect(allFiles).toContain(join(userDataDir, 'connectors.json'))
+    for (const token of [access_token, refresh_token]) {
       expect(await filesContaining(allFiles, token)).toEqual([])
     }
 
     const second = await launch()
     const resumed = await second.evaluate(
-      (_electron, mcpUrl) => (globalThis as HarnessGlobal).gatewayHarness.resume(mcpUrl),
-      server.mcpUrl
+      (_electron, id) => (globalThis as HarnessGlobal).gatewayHarness.resume(id, 'list_notes'),
+      connector.id
     )
     await second.close()
-    expect(resumed).toEqual({ status: 'connected', accessToken: issued!.access_token })
+    expect(resumed).toEqual({
+      connectors: [{ ...connector, state: 'connected' }],
+      result: { ok: true, value: { content: [{ type: 'text', text: '["a note"]' }] } }
+    })
+    expect(server.calls).toEqual([{ tool: 'list_notes', args: {} }])
+    expect(server.tokenResponses).toHaveLength(1)
 
     const logs = output.join('')
-    expect(logs).toContain('linear: authorization complete')
-    expect([issued!.access_token, issued!.refresh_token].filter((token) => logs.includes(token))).toEqual([])
+    expect(logs).toContain('notes: connector added')
+    expect([access_token, refresh_token].filter((token) => logs.includes(token))).toEqual([])
   } finally {
     await server.close()
   }

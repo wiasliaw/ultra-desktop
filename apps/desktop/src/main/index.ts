@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { IpcChannel } from '../shared/ultra-api'
 import { checkClaudeStatus } from './claude-code'
-import { connectors } from './connectors'
+import { createConnectorListStore } from './connector-list-store'
 import { createSafeStorageSecretStore } from './safe-storage-secret-store'
 import { userDataOverride } from './user-data'
 
@@ -39,13 +39,13 @@ function createMainWindow(): void {
   }
 }
 
-void app.whenReady().then(async () => {
+void app.whenReady().then(() => {
   createMainWindow()
-  const gateway = createMcpGateway({
-    connectors,
+  createMcpGateway({
     secretStore: createSafeStorageSecretStore(join(app.getPath('userData'), 'secrets'), safeStorage),
+    connectorStore: createConnectorListStore(join(app.getPath('userData'), 'connectors.json')),
+    reservedIds: ['ultra'],
     openBrowser: (url) => shell.openExternal(url),
     log: console
   })
-  console.log(`MCP connector linear: ${await gateway.status('linear')}`)
 })
