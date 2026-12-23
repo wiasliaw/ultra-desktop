@@ -28,7 +28,7 @@ export async function checkClaudeStatus(env: NodeJS.ProcessEnv): Promise<ClaudeS
   return claudeStatus({ version, authStatus })
 }
 
-function claudeSearchPath({ PATH, HOME }: NodeJS.ProcessEnv): string {
+export function claudeSearchPath({ PATH, HOME }: NodeJS.ProcessEnv): string {
   return [PATH, HOME && join(HOME, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(delimiter)
 }
 
