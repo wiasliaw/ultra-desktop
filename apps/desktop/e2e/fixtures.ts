@@ -1,4 +1,4 @@
-import { test as base, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { test as base, _electron as electron, expect as baseExpect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { fakeAgentCommand, readFakeAgentLog, type FakeAgentLogEntry, type FakeAgentScript } from '@ultra-desktop/agent-runner/testing'
 import { startFakeMcpServer, type FakeMcpServer, type FakeTool } from '@ultra-desktop/mcp-gateway/testing'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -163,3 +163,15 @@ export const noteTools = (notes: { id: number; title: string; body?: string }[] 
     }
   }
 ]
+
+/**
+ * Waits until the mouse reaches an element inside an artifact frame. The frame
+ * runs in its own process, and for a moment after it appears Chromium still
+ * routes the pointer to the app page, so a click in that moment goes nowhere.
+ */
+export async function pointerReaches(target: Locator): Promise<void> {
+  await baseExpect(async () => {
+    await target.hover()
+    baseExpect(await target.evaluate((element) => element.matches(':hover'))).toBe(true)
+  }).toPass()
+}

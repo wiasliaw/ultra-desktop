@@ -1,14 +1,17 @@
 import { createMcpGateway } from '@ultra-desktop/mcp-gateway'
-import { app, BrowserWindow, nativeTheme, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, safeStorage, session, shell } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { IpcChannel } from '../shared/ultra-api'
 import { resolveAgentDefinition } from './agent-definition'
 import { AGENT_INSTRUCTIONS } from './agent-instructions'
+import { registerArtifactScheme, serveArtifacts } from './artifact-protocol'
+import { createArtifactService } from './artifact-service'
 import { createChatService } from './chat-service'
 import { claudeSearchPath } from './claude-code'
 import { createConnectorListStore } from './connector-list-store'
 import { broadcast, registerIpc } from './ipc'
+import { lockDownSession, lockDownWebContents } from './network-lockdown'
 import { createSafeStorageSecretStore } from './safe-storage-secret-store'
 import { userDataOverride } from './user-data'
 
@@ -17,10 +20,15 @@ if (userDataDir) {
   app.setPath('userData', userDataDir)
 }
 
+registerArtifactScheme()
+
 const log = {
   info: (message: string) => console.log(message),
   warn: (message: string) => console.warn(message)
 }
+
+const devServerUrl = process.env.ELECTRON_RENDERER_URL
+const appUrl = devServerUrl ?? pathToFileURL(fileURLToPath(new URL('../renderer/index.html', import.meta.url))).href
 
 function createMainWindow(): void {
   const window = new BrowserWindow({
@@ -34,13 +42,13 @@ function createMainWindow(): void {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#17171a' : '#ffffff',
     webPreferences: { preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)) }
   })
-  const devServerUrl = process.env.ELECTRON_RENDERER_URL
-  const appUrl = devServerUrl ?? pathToFileURL(fileURLToPath(new URL('../renderer/index.html', import.meta.url))).href
+  lockDownWebContents(window.webContents, appUrl)
   void window.loadURL(appUrl)
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
   const userData = app.getPath('userData')
+  await lockDownSession(session.defaultSession, devServerUrl && new URL(devServerUrl).origin)
   const gateway = createMcpGateway({
     secretStore: createSafeStorageSecretStore(join(userData, 'secrets'), safeStorage),
     connectorStore: createConnectorListStore(join(userData, 'connectors.json')),
@@ -49,16 +57,25 @@ void app.whenReady().then(() => {
     log
   })
   const agentEnv = { ...process.env, PATH: claudeSearchPath(process.env) }
+  const artifactStore = { userDataDir: userData }
+  serveArtifacts(session.defaultSession, artifactStore)
+  const artifacts = createArtifactService({
+    store: artifactStore,
+    gateway,
+    emit: (event) => broadcast(IpcChannel.artifactsEvent, event),
+    onAgentChange: ({ action, manifest }) =>
+      chat.addItem({ kind: 'artifact', id: chat.nextId('artifact'), artifactId: manifest.id, title: manifest.title, action })
+  })
   const chat = createChatService({
     gateway,
-    hostTools: [],
+    hostTools: artifacts.hostTools,
     resolveAgent: () => resolveAgentDefinition(agentEnv, AGENT_INSTRUCTIONS),
     workspaceDir: join(userData, 'agent-workspace'),
     env: agentEnv,
     log,
     emit: (event) => broadcast(IpcChannel.chatEvent, event)
   })
-  registerIpc({ gateway, chat, env: process.env })
+  registerIpc({ gateway, chat, artifacts, env: process.env })
   createMainWindow()
 
   // The agent is a child process tree. It must not outlive the app.

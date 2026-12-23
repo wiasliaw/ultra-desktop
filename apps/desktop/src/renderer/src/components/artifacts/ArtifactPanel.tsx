@@ -27,7 +27,7 @@ export function ArtifactPanel({ artifact, onApprove, onClose }: { artifact: Open
           <X />
         </IconButton>
       </header>
-      <div className="relative min-h-0 flex-1">
+      <div className="min-h-0 flex-1">
         {artifact.state === 'failed' && (
           <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
             <CircleAlert className="size-5 text-muted-foreground" />
@@ -36,21 +36,18 @@ export function ArtifactPanel({ artifact, onApprove, onClose }: { artifact: Open
         )}
         {view && !showFrame && <ArtifactApproval view={view} onApprove={onApprove} onClose={onClose} />}
         {view && showFrame && <ArtifactFrame view={view} reloadKey={reloadKey} onError={onError} />}
-        {scriptError && showFrame && (
-          <div
-            role="alert"
-            className="absolute inset-x-3 bottom-3 flex items-start gap-2 rounded-lg border border-destructive/30 bg-background py-2 pr-1.5 pl-3 shadow-md"
-          >
-            <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" />
-            <p className="selectable min-w-0 flex-1 text-xs leading-5 [overflow-wrap:anywhere]">
-              This artifact hit an error: {scriptError}
-            </p>
-            <IconButton label="Dismiss error" onClick={() => setScriptError(undefined)}>
-              <X />
-            </IconButton>
-          </div>
-        )}
       </div>
+      {scriptError !== undefined && showFrame && (
+        <div role="alert" className="flex shrink-0 items-start gap-2 border-t py-2 pr-1.5 pl-4">
+          <CircleAlert className="mt-1 size-3.5 shrink-0 text-destructive" />
+          <p className="selectable min-w-0 flex-1 py-0.5 text-xs leading-5 [overflow-wrap:anywhere]">
+            {scriptError === '' ? 'This artifact hit an error.' : `This artifact hit an error: ${scriptError}`}
+          </p>
+          <IconButton label="Dismiss error" onClick={() => setScriptError(undefined)}>
+            <X />
+          </IconButton>
+        </div>
+      )}
     </aside>
   )
 }

@@ -15,6 +15,10 @@ html {
   scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
 }
 
+html:not(.ultra-ready) body {
+  visibility: hidden;
+}
+
 body {
   display: flex;
   flex-direction: column;

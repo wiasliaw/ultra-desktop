@@ -33,13 +33,26 @@
     else request.reject(new Error(message.message))
   })
 
-  window.addEventListener('error', (event) => post({ type: 'error', message: String(event.message) }))
-  window.addEventListener('unhandledrejection', (event) =>
-    post({ type: 'error', message: String(event.reason && event.reason.message ? event.reason.message : event.reason) })
-  )
+  const describe = (problem) => {
+    if (problem instanceof Error) return problem.message
+    return problem === undefined || problem === null ? '' : String(problem)
+  }
+  window.addEventListener('error', (event) => post({ type: 'error', message: describe(event.error ?? event.message) }))
+  window.addEventListener('unhandledrejection', (event) => post({ type: 'error', message: describe(event.reason) }))
 
   // A form in an artifact never navigates: its handler calls a tool instead.
   document.addEventListener('submit', (event) => event.preventDefault())
+
+  // The frame has nowhere to go: a link that navigates only replaces the
+  // artifact with an error page.
+  document.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+    if (link && !link.getAttribute('href').startsWith('#')) event.preventDefault()
+  })
+
+  // The page shows once its own scripts ran, so a control never appears
+  // before its handler exists.
+  document.addEventListener('DOMContentLoaded', () => document.documentElement.classList.add('ultra-ready'))
 
   window.ultra = Object.freeze({
     callTool(connector, tool, args = {}) {
