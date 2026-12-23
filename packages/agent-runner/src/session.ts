@@ -105,7 +105,16 @@ function streamOf({ stdin, stdout }: AgentProcess) {
   const input = new WritableStream<Uint8Array>({
     write: (chunk) => new Promise((resolve) => stdin.write(chunk, () => resolve()))
   })
-  return ndJsonStream(input, ReadableStream.from<Uint8Array>(stdout))
+  // Built by hand: ReadableStream.from is missing from the DOM types that the
+  // desktop app compiles this file with.
+  const output = new ReadableStream<Uint8Array>({
+    start(controller) {
+      stdout.on('data', (chunk: Uint8Array) => controller.enqueue(chunk))
+      stdout.on('end', () => controller.close())
+      stdout.on('error', (error) => controller.error(error))
+    }
+  })
+  return ndJsonStream(input, output)
 }
 
 async function openSession(

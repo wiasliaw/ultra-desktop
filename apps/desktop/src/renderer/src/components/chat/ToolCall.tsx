@@ -61,6 +61,7 @@ export function ToolCall({ item, onResolve }: { item: ToolItem; onResolve: (call
   return (
     <div
       data-status={item.status}
+      data-tool-row
       aria-label={`${item.tool} on ${item.serverName}: ${status.label}`}
       role="group"
       className="flex items-center gap-2 text-[13px] text-muted-foreground"

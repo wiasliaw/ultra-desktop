@@ -4,7 +4,6 @@ import { IconButton } from '@/components/shell/IconButton'
 import { SidebarEmpty, SidebarSection } from '@/components/shell/Sidebar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useConnectors } from '@/hooks/use-connectors'
 import { cn } from '@/lib/utils'
 import type { ConnectorView } from '../../../../shared/ultra-api'
 
@@ -142,8 +141,7 @@ function ConnectorRow({ connector }: { connector: ConnectorView }) {
   )
 }
 
-export function ConnectorsSection() {
-  const connectors = useConnectors()
+export function ConnectorsSection({ connectors }: { connectors: readonly ConnectorView[] }) {
   const [adding, setAdding] = useState(false)
   return (
     <SidebarSection

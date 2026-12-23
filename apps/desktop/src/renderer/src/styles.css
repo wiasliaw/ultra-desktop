@@ -226,3 +226,8 @@
 .markdown strong {
   font-weight: 600;
 }
+
+/* Calls that follow each other read as one block of activity. */
+[data-tool-row] + [data-tool-row] {
+  margin-top: -0.5rem;
+}
