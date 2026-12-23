@@ -9,8 +9,10 @@ permissions:
   contents: read
 
 jobs:
+  # Type checks and unit tests need no desktop, so they run on Linux, where
+  # a runner is free at once. Only the tests that start the app need macOS.
   unit-test:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         run: |
@@ -43,10 +45,10 @@ jobs:
       - run: pnpm test:e2e
 
   secret-scan:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     env:
       GITLEAKS_VERSION: 8.30.1
-      GITLEAKS_SHA256: b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     steps:
       - name: Checkout
         run: |
@@ -56,8 +58,8 @@ jobs:
       - name: Install gitleaks
         run: |
           archive="$RUNNER_TEMP/gitleaks.tar.gz"
-          curl -sSfL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_darwin_arm64.tar.gz"
-          echo "${GITLEAKS_SHA256}  ${archive}" | shasum -a 256 -c -
+          curl -sSfL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: gitleaks git --redact --verbose
