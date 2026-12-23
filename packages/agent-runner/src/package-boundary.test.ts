@@ -28,9 +28,21 @@ it('depends on no other workspace package', async () => {
   expect(workspaceDependencies).toEqual([])
 })
 
+const electronImport = /(?:\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*['"]electron(?:\/[^'"]*)?['"]/
+
 it('does not import electron', async () => {
-  const electronImport = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"]electron['"]/
   expect(await filesMatching(electronImport, (file) => file.endsWith('.ts'))).toEqual([])
+})
+
+it.each(['electron', 'electron/main', 'electron/common'])('finds each way to import %s', (name) => {
+  const sources = [
+    `import { app } from '${name}'`,
+    `export * from "${name}"`,
+    `import '${name}'`,
+    `await import('${name}')`,
+    `require('${name}')`
+  ]
+  expect(sources.filter((source) => !electronImport.test(source))).toEqual([])
 })
 
 it('names no specific agent outside src/testing', async () => {
