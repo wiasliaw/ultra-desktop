@@ -1,317 +1,269 @@
-import {
-  auth,
-  OAuthError,
-  refreshAuthorization,
-  type AuthorizationServerMetadata,
-  type FetchLike,
-  type OAuthClientProvider,
-  type OAuthDiscoveryState,
-  type OAuthTokens,
-  type StoredOAuthClientInformation,
-  type StoredOAuthTokens
-} from '@modelcontextprotocol/client'
-import { randomBytes } from 'node:crypto'
-import { startLoopbackReceiver } from './loopback.ts'
+import { AuthorizationDenied } from './authorize.ts'
+import { connectToServer, Unreachable, type Connection } from './connect.ts'
+import { connectorId } from './connector-id.ts'
+import { createCredentialStore } from './credentials.ts'
+import { describe, GatewayFailure, messageOf } from './errors.ts'
+import { createQueue } from './queue.ts'
 import type { SecretStore } from './secret-store.ts'
+import type {
+  AddConnectorError,
+  ConnectError,
+  Connector,
+  ConnectorListStore,
+  ConnectorStatus,
+  ConnectResult,
+  GatewayResult,
+  Logger,
+  McpGateway
+} from './types.ts'
+import { createUpstream, type Upstream } from './upstream.ts'
+import { isSameServer, parseServerUrl } from './urls.ts'
 
-export interface ConnectorDefinition<Id extends string = string> {
-  readonly id: Id
-  readonly url: string
-  readonly scopes: readonly string[]
+const AUTHORIZATION_TIMEOUT_MS = 5 * 60_000
+
+interface Entry {
+  readonly connector: Connector
+  readonly upstream: Upstream
+  reconnecting: { readonly result: Promise<ConnectResult>; readonly cancel: AbortController } | undefined
 }
 
-export type ConnectorState = 'disconnected' | 'authorizing' | 'connected' | 'needs_reauth'
+class Duplicate extends GatewayFailure {}
 
-export type ConnectError = 'cancelled' | 'timed_out' | 'denied' | 'failed'
-
-export type ConnectResult = { readonly ok: true } | { readonly ok: false; readonly error: ConnectError }
-
-export interface Logger {
-  info(message: string): void
-  warn(message: string): void
-}
-
-export interface McpGatewayOptions<Id extends string> {
-  readonly connectors: { readonly [K in Id]: ConnectorDefinition<K> }
+export function createMcpGateway(options: {
   readonly secretStore: SecretStore
+  readonly connectorStore: ConnectorListStore
+  readonly reservedIds?: readonly string[]
   readonly openBrowser: (url: string) => Promise<void>
   readonly log: Logger
   readonly now?: () => number
-}
+}): McpGateway {
+  const { secretStore, connectorStore, reservedIds = [], openBrowser, log, now = Date.now } = options
+  const exclusive = createQueue()
+  const listeners = new Set<() => void>()
+  let entries: readonly Entry[] = []
+  let loading: Promise<void> | undefined
+  let announced = ''
 
-export interface McpGateway<Id extends string> {
-  status(connectorId: Id): Promise<ConnectorState>
-  connect(connectorId: Id): Promise<ConnectResult>
-  accessToken(connectorId: Id): Promise<string | undefined>
-  disconnect(connectorId: Id): Promise<void>
-}
-
-interface Credentials {
-  readonly client: StoredOAuthClientInformation
-  readonly tokens: StoredOAuthTokens
-  readonly expiresAt?: number
-  readonly authorizationServerUrl: string
-  readonly authorizationServerMetadata?: AuthorizationServerMetadata
-  readonly resource?: string
-}
-
-interface ConnectorRuntime {
-  flow: { readonly promise: Promise<ConnectResult>; readonly cancel: AbortController } | undefined
-  needsReauth: boolean
-  queue: Promise<unknown>
-}
-
-const CLIENT_NAME = 'Ultra Desktop'
-const AUTHORIZATION_TIMEOUT_MS = 5 * 60_000
-const EXPIRY_MARGIN_MS = 60_000
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
-
-class AuthorizationDenied extends Error {
-  override name = 'AuthorizationDenied'
-}
-
-export function createMcpGateway<Id extends string>(options: McpGatewayOptions<Id>): McpGateway<Id> {
-  const { connectors, secretStore, openBrowser, log, now = Date.now } = options
-  const runtimes = new Map<Id, ConnectorRuntime>()
-
-  function runtime(id: Id): ConnectorRuntime {
-    let entry = runtimes.get(id)
-    if (!entry) {
-      entry = { flow: undefined, needsReauth: false, queue: Promise.resolve() }
-      runtimes.set(id, entry)
-    }
-    return entry
+  function createEntry(connector: Connector): Entry {
+    const credentials = createCredentialStore(secretStore, connector, log)
+    const upstream = createUpstream({ connector, credentials, now, log, onStateChange: announce })
+    return { connector, upstream, reconnecting: undefined }
   }
 
-  function exclusive<T>(id: Id, task: () => Promise<T>): Promise<T> {
-    const entry = runtime(id)
-    const result = entry.queue.then(task)
-    entry.queue = result.catch(() => undefined)
-    return result
-  }
-
-  function expiresAt(tokens: OAuthTokens): number | undefined {
-    return tokens.expires_in === undefined ? undefined : now() + tokens.expires_in * 1000
-  }
-
-  async function load(id: Id): Promise<Credentials | undefined> {
-    try {
-      const raw = await secretStore.get(storeKey(id))
-      if (raw === undefined) return undefined
-      const credentials = parseCredentials(raw)
-      if (!credentials) log.warn(`${id}: stored credentials have an unknown shape; ignoring them`)
-      return credentials
-    } catch (error) {
-      log.warn(`${id}: could not read stored credentials (${describe(error)})`)
-      return undefined
-    }
-  }
-
-  async function authorize(connector: ConnectorDefinition, signal: AbortSignal): Promise<Credentials> {
-    const state = randomBytes(16).toString('base64url')
-    const receiver = await startLoopbackReceiver(state, signal)
-    try {
-      const flow = createFlowProvider(receiver.redirectUrl, state, openBrowser)
-      const fetchFn: FetchLike = (url, init) => fetch(url, { ...init, signal })
-      const request = { serverUrl: connector.url, scope: connector.scopes.join(' '), fetchFn }
-      await auth(flow.provider, request)
-      const callback = await receiver.callback
-      if (callback.kind === 'error') throw new AuthorizationDenied()
-      await auth(flow.provider, { ...request, authorizationCode: callback.code, iss: callback.iss })
-      const { client, tokens, discovery, resource } = flow.saved
-      if (!client || !tokens || !discovery) throw new Error('authorization finished without client, tokens or discovery state')
-      return {
-        client,
-        tokens,
-        expiresAt: expiresAt(tokens),
-        authorizationServerUrl: discovery.authorizationServerUrl,
-        authorizationServerMetadata: discovery.authorizationServerMetadata,
-        resource
+  function loaded(): Promise<void> {
+    loading ??= connectorStore.load().then(
+      (connectors) => {
+        entries = connectors.map(({ id, name, url }) => createEntry({ id, name, url }))
+        announced = JSON.stringify(statuses())
+      },
+      (error: unknown) => {
+        loading = undefined
+        throw new GatewayFailure(`the connector list could not be loaded: ${messageOf(error)}`)
       }
-    } finally {
-      receiver.close()
+    )
+    return loading
+  }
+
+  async function find(id: string): Promise<Entry | undefined> {
+    await loaded()
+    return entries.find((entry) => entry.connector.id === id)
+  }
+
+  async function saveEntries(next: readonly Entry[]): Promise<void> {
+    try {
+      await connectorStore.save(next.map((entry) => entry.connector))
+    } catch (error) {
+      throw new GatewayFailure(`the connector list could not be saved: ${messageOf(error)}`)
+    }
+    entries = next
+  }
+
+  function statuses(): readonly ConnectorStatus[] {
+    return entries.map(({ connector, upstream, reconnecting }) => ({
+      ...connector,
+      state: reconnecting ? 'authorizing' : upstream.needsReauth ? 'needs_reauth' : 'connected'
+    }))
+  }
+
+  function announce(): void {
+    const current = JSON.stringify(statuses())
+    if (current === announced) return
+    announced = current
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch (error) {
+        log.warn(`a change listener failed (${describe(error)})`)
+      }
     }
   }
 
-  async function runConnect(id: Id, cancel: AbortController): Promise<ConnectResult> {
-    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(AUTHORIZATION_TIMEOUT_MS)])
+  function isListed(url: string): boolean {
+    return entries.some((entry) => isSameServer(entry.connector.url, url))
+  }
+
+  async function register(url: string, { serverInfo, credentials }: Connection, signal: AbortSignal): Promise<Connector> {
+    return exclusive(async () => {
+      signal.throwIfAborted()
+      if (isListed(url)) throw new Duplicate()
+      const taken = new Set([...reservedIds, ...entries.map((entry) => entry.connector.id)])
+      const connector: Connector = {
+        id: connectorId(serverInfo?.name, taken),
+        name: serverInfo?.title || serverInfo?.name || new URL(url).hostname,
+        url
+      }
+      const store = createCredentialStore(secretStore, connector, log)
+      try {
+        if (credentials) await store.save(credentials)
+        await saveEntries([...entries, createEntry(connector)])
+      } catch (error) {
+        await store.clear().catch(() => undefined)
+        throw error
+      }
+      return connector
+    })
+  }
+
+  async function runReconnect({ connector, upstream }: Entry, cancel: AbortSignal): Promise<ConnectResult> {
+    const signal = withTimeout(cancel)
+    const { id, url } = connector
     log.info(`${id}: starting authorization`)
     try {
-      const credentials = await authorize(connectors[id], signal)
-      const committed = await exclusive(id, async () => {
-        if (cancel.signal.aborted) return false
-        await secretStore.set(storeKey(id), JSON.stringify(credentials))
-        runtime(id).needsReauth = false
-        return true
+      const { credentials } = await connectToServer({
+        serverUrl: url,
+        forceAuthorization: upstream.wasRejected,
+        openBrowser,
+        now,
+        signal
       })
-      if (!committed) {
-        log.info(`${id}: authorization cancelled`)
-        return { ok: false, error: 'cancelled' }
-      }
+      await upstream.resume(credentials, signal)
       log.info(`${id}: authorization complete`)
       return { ok: true }
     } catch (error) {
-      const reason: ConnectError =
-        error instanceof AuthorizationDenied
-          ? 'denied'
-          : cancel.signal.aborted
-            ? 'cancelled'
-            : signal.aborted
-              ? 'timed_out'
-              : 'failed'
+      const reason = connectError(error, cancel, signal)
       log.warn(`${id}: authorization ${reason} (${describe(error)})`)
-      return { ok: false, error: reason }
-    }
-  }
-
-  async function refresh(id: Id, credentials: Credentials): Promise<Credentials | undefined> {
-    const refreshToken = credentials.tokens.refresh_token
-    if (!refreshToken) {
-      log.warn(`${id}: access token expired and no refresh token is stored; re-authorization needed`)
-      return undefined
-    }
-    log.info(`${id}: access token expired; refreshing`)
-    try {
-      const tokens = await refreshAuthorization(credentials.authorizationServerUrl, {
-        metadata: credentials.authorizationServerMetadata,
-        clientInformation: credentials.client,
-        refreshToken,
-        resource: credentials.resource
-      })
-      const refreshed: Credentials = {
-        ...credentials,
-        tokens: { ...tokens, issuer: credentials.tokens.issuer },
-        expiresAt: expiresAt(tokens)
-      }
-      await secretStore.set(storeKey(id), JSON.stringify(refreshed))
-      log.info(`${id}: access token refreshed`)
-      return refreshed
-    } catch (error) {
-      log.warn(`${id}: token refresh failed (${describe(error)}); re-authorization needed`)
-      return undefined
+      return { ok: false, error: reason, message: connectMessage(reason, error) }
     }
   }
 
   return {
-    async status(id) {
-      const entry = runtime(id)
-      if (entry.flow) return 'authorizing'
-      if (entry.needsReauth) return 'needs_reauth'
-      return (await load(id)) ? 'connected' : 'disconnected'
+    async list() {
+      await loaded()
+      return statuses()
     },
 
-    connect(id) {
-      const entry = runtime(id)
-      if (entry.flow) return entry.flow.promise
-      const cancel = new AbortController()
-      const promise = runConnect(id, cancel).finally(() => {
-        entry.flow = undefined
-      })
-      entry.flow = { promise, cancel }
-      return promise
+    async add(input, { signal: cancel } = {}) {
+      const url = parseServerUrl(input)
+      if (!url) return addFailure('invalid_url', 'Enter an https URL, or an http URL that points to this computer.')
+      const signal = withTimeout(cancel)
+      const { host } = new URL(url)
+      try {
+        await loaded()
+        if (isListed(url)) throw new Duplicate()
+        log.info(`adding the server at ${host}`)
+        const connection = await connectToServer({ serverUrl: url, forceAuthorization: false, openBrowser, now, signal })
+        const connector = await register(url, connection, signal)
+        log.info(`${connector.id}: connector added`)
+        announce()
+        return { ok: true, connector }
+      } catch (error) {
+        if (error instanceof Duplicate) return addFailure('duplicate', 'A connector with this URL already exists.')
+        const reason = connectError(error, cancel, signal)
+        log.warn(`could not add the server at ${host}: ${reason} (${describe(error)})`)
+        const unreachable = reason === 'failed' && error instanceof Unreachable
+        return addFailure(unreachable ? 'unreachable' : reason, connectMessage(reason, error))
+      }
     },
 
-    accessToken(id) {
-      return exclusive(id, async () => {
-        const credentials = await load(id)
-        if (!credentials) return undefined
-        if (credentials.expiresAt === undefined || now() < credentials.expiresAt - EXPIRY_MARGIN_MS) {
-          return credentials.tokens.access_token
+    async reconnect(id, { signal } = {}) {
+      const entry = await find(id)
+      if (!entry) return { ok: false, error: 'failed', message: unknownConnector(id) }
+      if (!entry.reconnecting) {
+        const cancel = new AbortController()
+        const result = runReconnect(entry, cancel.signal).finally(() => {
+          entry.reconnecting = undefined
+          announce()
+        })
+        entry.reconnecting = { result, cancel }
+        announce()
+      }
+      const { result, cancel } = entry.reconnecting
+      const abort = () => cancel.abort()
+      if (signal?.aborted) abort()
+      signal?.addEventListener('abort', abort, { once: true })
+      return result.finally(() => signal?.removeEventListener('abort', abort))
+    },
+
+    async remove(id) {
+      const entry = await find(id)
+      if (!entry) return
+      entry.reconnecting?.cancel.abort()
+      await entry.reconnecting?.result
+      await exclusive(async () => {
+        if (!entries.includes(entry)) return
+        const before = entries
+        await saveEntries(entries.filter((other) => other !== entry))
+        try {
+          await entry.upstream.dispose()
+        } catch (error) {
+          await saveEntries(before)
+          throw new GatewayFailure(`the credentials could not be deleted (${describe(error)})`)
         }
-        const refreshed = await refresh(id, credentials)
-        runtime(id).needsReauth = refreshed === undefined
-        return refreshed?.tokens.access_token
+        log.info(`${id}: connector removed; stored credentials deleted`)
       })
+      announce()
     },
 
-    async disconnect(id) {
-      const entry = runtime(id)
-      const flow = entry.flow
-      flow?.cancel.abort()
-      await flow?.promise
-      await exclusive(id, () => secretStore.delete(storeKey(id)))
-      entry.needsReauth = false
-      log.info(`${id}: disconnected; stored credentials deleted`)
+    async listTools(id) {
+      return (await find(id))?.upstream.listTools() ?? unknownConnectorResult(id)
+    },
+
+    async callTool(id, tool, args) {
+      return (await find(id))?.upstream.callTool(tool, args) ?? unknownConnectorResult(id)
+    },
+
+    onChange(listener) {
+      const subscription = () => listener()
+      listeners.add(subscription)
+      return () => {
+        listeners.delete(subscription)
+      }
     }
   }
 }
 
-function createFlowProvider(redirectUrl: string, state: string, openBrowser: (url: string) => Promise<void>) {
-  const saved: {
-    client?: StoredOAuthClientInformation
-    tokens?: StoredOAuthTokens
-    codeVerifier?: string
-    discovery?: OAuthDiscoveryState
-    resource?: string
-  } = {}
-  const provider: OAuthClientProvider = {
-    redirectUrl,
-    clientMetadata: { client_name: CLIENT_NAME, redirect_uris: [redirectUrl], token_endpoint_auth_method: 'none' },
-    state: () => state,
-    clientInformation: () => saved.client,
-    saveClientInformation: (client) => {
-      saved.client = client
-    },
-    tokens: () => saved.tokens,
-    saveTokens: (tokens) => {
-      saved.tokens = tokens
-    },
-    redirectToAuthorization: async (url) => {
-      if (!isBrowserSafe(url)) throw new Error(`refusing to open a ${url.protocol} authorization URL`)
-      await openBrowser(url.href)
-    },
-    saveCodeVerifier: (codeVerifier) => {
-      saved.codeVerifier = codeVerifier
-    },
-    codeVerifier: () => {
-      if (!saved.codeVerifier) throw new Error('no PKCE code verifier for this authorization')
-      return saved.codeVerifier
-    },
-    saveDiscoveryState: (discovery) => {
-      saved.discovery = discovery
-    },
-    discoveryState: () => saved.discovery,
-    saveResourceUrl: (resource) => {
-      saved.resource = resource
-    }
+function withTimeout(cancel: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(AUTHORIZATION_TIMEOUT_MS)
+  return cancel ? AbortSignal.any([cancel, timeout]) : timeout
+}
+
+function connectError(error: unknown, cancel: AbortSignal | undefined, signal: AbortSignal): ConnectError {
+  if (cancel?.aborted) return 'cancelled'
+  if (signal.aborted) return 'timed_out'
+  return error instanceof AuthorizationDenied ? 'denied' : 'failed'
+}
+
+function connectMessage(reason: ConnectError, error: unknown): string {
+  switch (reason) {
+    case 'cancelled':
+      return 'The connection was cancelled.'
+    case 'timed_out':
+      return 'The sign-in took too long. Try again.'
+    case 'denied':
+      return 'Access was denied in the browser.'
+    case 'failed':
+      return `The connection failed: ${describe(error)}.`
   }
-  return { provider, saved }
 }
 
-function isBrowserSafe(url: URL): boolean {
-  return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname))
+function addFailure(error: AddConnectorError, message: string) {
+  return { ok: false, error, message } as const
 }
 
-function storeKey(id: string): string {
-  return `mcp-connector:${id}`
+function unknownConnector(id: string): string {
+  return `No connector has the id "${id}".`
 }
 
-function parseCredentials(raw: string): Credentials | undefined {
-  let value: unknown
-  try {
-    value = JSON.parse(raw)
-  } catch {
-    return undefined
-  }
-  if (
-    !isRecord(value) ||
-    !isRecord(value.client) ||
-    !isRecord(value.tokens) ||
-    typeof value.client.client_id !== 'string' ||
-    typeof value.tokens.access_token !== 'string' ||
-    typeof value.authorizationServerUrl !== 'string'
-  ) {
-    return undefined
-  }
-  return value as unknown as Credentials
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-function describe(error: unknown): string {
-  if (error instanceof OAuthError) return `OAuth error ${error.code}`
-  if (error instanceof Error) return `${error.name}: ${error.message}`
-  return 'unknown error'
+function unknownConnectorResult(id: string): GatewayResult<never> {
+  return { ok: false, error: { kind: 'unknown_connector', message: unknownConnector(id) } }
 }

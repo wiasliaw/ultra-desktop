@@ -1,8 +1,8 @@
-import { createMcpGateway } from '@ultra-desktop/mcp-gateway'
+import { createMcpGateway, type McpGateway } from '@ultra-desktop/mcp-gateway'
 import { followAuthorizationRedirect } from '@ultra-desktop/mcp-gateway/testing'
 import { app, safeStorage } from 'electron'
 import { join } from 'node:path'
-import { connectors } from '../../src/main/connectors'
+import { createConnectorListStore } from '../../src/main/connector-list-store'
 import { createSafeStorageSecretStore } from '../../src/main/safe-storage-secret-store'
 import { userDataOverride } from '../../src/main/user-data'
 
@@ -15,34 +15,30 @@ if (userDataDir) {
   app.setPath('userData', userDataDir)
 }
 
-async function gatewayFor(mcpUrl: string) {
+async function openGateway(): Promise<McpGateway> {
   await app.whenReady()
+  const userData = app.getPath('userData')
   return createMcpGateway({
-    connectors: { linear: { ...connectors.linear, url: mcpUrl } },
-    secretStore: createSafeStorageSecretStore(join(app.getPath('userData'), 'secrets'), safeStorage),
+    secretStore: createSafeStorageSecretStore(join(userData, 'secrets'), safeStorage),
+    connectorStore: createConnectorListStore(join(userData, 'connectors.json')),
     openBrowser: followAuthorizationRedirect,
     log: console
   })
 }
 
 export interface GatewayHarness {
-  connect(mcpUrl: string): Promise<unknown>
-  resume(mcpUrl: string): Promise<unknown>
+  add(mcpUrl: string): Promise<unknown>
+  resume(id: string, tool: string): Promise<unknown>
 }
 
 const harness: GatewayHarness = {
-  async connect(mcpUrl) {
-    const gateway = await gatewayFor(mcpUrl)
-    const result = await gateway.connect('linear')
-    return {
-      result,
-      accessToken: await gateway.accessToken('linear'),
-      mockKeychain: app.commandLine.hasSwitch('use-mock-keychain')
-    }
+  async add(mcpUrl) {
+    const gateway = await openGateway()
+    return { result: await gateway.add(mcpUrl), mockKeychain: app.commandLine.hasSwitch('use-mock-keychain') }
   },
-  async resume(mcpUrl) {
-    const gateway = await gatewayFor(mcpUrl)
-    return { status: await gateway.status('linear'), accessToken: await gateway.accessToken('linear') }
+  async resume(id, tool) {
+    const gateway = await openGateway()
+    return { connectors: await gateway.list(), result: await gateway.callTool(id, tool, {}) }
   }
 }
 

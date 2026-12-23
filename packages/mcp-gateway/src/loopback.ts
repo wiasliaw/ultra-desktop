@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 
 export type AuthorizationCallback =
   | { readonly kind: 'code'; readonly code: string; readonly iss: string | undefined }
+  | { readonly kind: 'denied' }
   | { readonly kind: 'error' }
 
 export interface LoopbackReceiver {
@@ -34,8 +35,7 @@ export async function startLoopbackReceiver(expectedState: string, signal: Abort
       return
     }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(DONE_PAGE)
-    const code = url.searchParams.get('code')
-    settle(code ? { kind: 'code', code, iss: url.searchParams.get('iss') ?? undefined } : { kind: 'error' })
+    settle(parseCallback(url.searchParams))
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -56,4 +56,10 @@ export async function startLoopbackReceiver(expectedState: string, signal: Abort
       server.closeAllConnections()
     }
   }
+}
+
+function parseCallback(params: URLSearchParams): AuthorizationCallback {
+  const code = params.get('code')
+  if (code) return { kind: 'code', code, iss: params.get('iss') ?? undefined }
+  return { kind: params.get('error') === 'access_denied' ? 'denied' : 'error' }
 }
