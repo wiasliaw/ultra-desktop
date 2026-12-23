@@ -1,5 +1,5 @@
-import { CircleAlert, RotateCw } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { AppWindow, CircleAlert, RotateCw } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import type { ApprovalDecision, ChatItem, ChatState } from '../../../../shared/chat'
 import { Composer } from './Composer'
@@ -8,7 +8,17 @@ import { ToolCall } from './ToolCall'
 
 const STICK_THRESHOLD = 48
 
-function Item({ item, onResolve, onRestart }: { item: ChatItem; onResolve: (callId: string, decision: ApprovalDecision) => void; onRestart: () => void }) {
+function Item({
+  item,
+  onResolve,
+  onRestart,
+  onOpenArtifact
+}: {
+  item: ChatItem
+  onResolve: (callId: string, decision: ApprovalDecision) => void
+  onRestart: () => void
+  onOpenArtifact: (id: string) => void
+}) {
   switch (item.kind) {
     case 'user':
       return (
@@ -23,7 +33,18 @@ function Item({ item, onResolve, onRestart }: { item: ChatItem; onResolve: (call
     case 'tool':
       return <ToolCall item={item} onResolve={onResolve} />
     case 'artifact':
-      return null
+      return (
+        <div className="flex items-center gap-3 rounded-xl border bg-card py-2.5 pr-2.5 pl-3.5 shadow-xs">
+          <AppWindow className="size-4 shrink-0 text-muted-foreground" />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[13px] font-medium">{item.title}</span>
+            <span className="text-xs text-muted-foreground">{item.action === 'created' ? 'Artifact created' : 'Artifact updated'}</span>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => onOpenArtifact(item.artifactId)}>
+            Open
+          </Button>
+        </div>
+      )
     case 'error':
       return (
         <div role="alert" className="flex flex-col items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/5 p-3.5">
@@ -40,7 +61,7 @@ function Item({ item, onResolve, onRestart }: { item: ChatItem; onResolve: (call
   }
 }
 
-export function ChatView({ chat, empty }: { chat: ChatState; empty: React.ReactNode }) {
+export function ChatView({ chat, empty, onOpenArtifact }: { chat: ChatState; empty: ReactNode; onOpenArtifact: (id: string) => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const busy = chat.status === 'starting' || chat.status === 'running'
@@ -70,7 +91,7 @@ export function ChatView({ chat, empty }: { chat: ChatState; empty: React.ReactN
         <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
           <div role="log" aria-label="Conversation" className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 pt-2 pb-8">
             {chat.items.map((item) => (
-              <Item key={item.id} item={item} onResolve={resolve} onRestart={reset} />
+              <Item key={item.id} item={item} onResolve={resolve} onRestart={reset} onOpenArtifact={onOpenArtifact} />
             ))}
             {busy && (chat.thinking || chat.status === 'starting' || chat.items.at(-1)?.kind === 'user') && (
               <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">

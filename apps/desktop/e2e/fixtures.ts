@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { brokenClaude, samples, writeFakeClaude, type FakeClaudeOutputs } from '../fixtures/fake-claude'
 
 export { expect } from '@playwright/test'
+export { pointerReaches } from '../acceptance/flow'
 
 const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
@@ -162,4 +163,46 @@ export const noteTools = (notes: { id: number; title: string; body?: string }[] 
       return note
     }
   }
+]
+
+export interface FakeTask {
+  id: number
+  title: string
+  status: 'open' | 'done'
+  owner: string
+}
+
+export const taskTools = (tasks: FakeTask[]): FakeTool[] => [
+  {
+    name: 'list_tasks',
+    description: 'List all tasks.',
+    inputSchema: { type: 'object', properties: {} },
+    readOnly: true,
+    handler: () => ({ tasks })
+  },
+  {
+    name: 'update_task',
+    description: 'Set the status of a task.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'number' }, status: { type: 'string', enum: ['open', 'done'] } },
+      required: ['id', 'status']
+    },
+    readOnly: false,
+    handler: ({ id, status }) => {
+      const task = tasks.find((candidate) => candidate.id === id)
+      if (!task) throw new Error(`No task has the id ${String(id)}`)
+      if (status !== 'open' && status !== 'done') throw new Error('status must be open or done')
+      task.status = status
+      return task
+    }
+  }
+]
+
+export const sampleTasks = (): FakeTask[] => [
+  { id: 1, title: 'Renew the domain', status: 'open', owner: 'Mika' },
+  { id: 2, title: 'Send the invoice to the printer', status: 'open', owner: 'Jonas' },
+  { id: 3, title: 'Book the venue', status: 'done', owner: 'Mika' },
+  { id: 4, title: 'Order name badges', status: 'open', owner: 'Aiko' },
+  { id: 5, title: 'Confirm the caterer', status: 'done', owner: 'Jonas' }
 ]
