@@ -12,6 +12,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { Readable, Writable } from 'node:stream'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { appendFakeAgentLog } from './log.ts'
 import { parseFakeAgentScript, type TurnStep } from './script.ts'
 
@@ -24,7 +25,7 @@ const PERMISSION_OPTIONS: PermissionOption[] = [
   { optionId: 'reject_always', name: 'Always reject', kind: 'reject_always' }
 ]
 
-const SAY_CHUNK_LENGTH = 4
+const CHUNK_LENGTH = 4
 
 function requiredEnv(name: string): string {
   const value = process.env[name]
@@ -55,8 +56,8 @@ function sessionFor(sessionId: string): Session {
 function chunks(text: string): string[] {
   const chars = Array.from(text)
   const result: string[] = []
-  for (let i = 0; i < chars.length; i += SAY_CHUNK_LENGTH) {
-    result.push(chars.slice(i, i + SAY_CHUNK_LENGTH).join(''))
+  for (let i = 0; i < chars.length; i += CHUNK_LENGTH) {
+    result.push(chars.slice(i, i + CHUNK_LENGTH).join(''))
   }
   return result
 }
@@ -85,22 +86,44 @@ async function callTool(session: Session, step: Extract<TurnStep, { type: 'callT
   const client = new Client({ name: 'fake-agent', version: '0.0.0' })
   await client.connect(transportFor(server))
   try {
+    // A real agent reads the tool list of a server before it calls a tool.
+    await client.listTools()
     return await client.callTool({ name: step.tool, arguments: step.arguments })
   } finally {
     await client.close()
   }
 }
 
-async function runStep(client: AgentContext, sessionId: string, session: Session, step: TurnStep): Promise<void> {
+async function streamText(
+  client: AgentContext,
+  sessionId: string,
+  sessionUpdate: 'agent_message_chunk' | 'agent_thought_chunk',
+  text: string
+): Promise<void> {
+  for (const chunk of chunks(text)) {
+    await client.notify(methods.client.session.update, {
+      sessionId,
+      update: { sessionUpdate, content: { type: 'text', text: chunk } }
+    })
+  }
+}
+
+async function runStep(
+  client: AgentContext,
+  sessionId: string,
+  session: Session,
+  step: TurnStep,
+  signal: AbortSignal
+): Promise<void> {
   switch (step.type) {
     case 'say':
-      for (const text of chunks(step.text)) {
-        await client.notify(methods.client.session.update, {
-          sessionId,
-          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
-        })
-      }
-      return
+      return streamText(client, sessionId, 'agent_message_chunk', step.text)
+    case 'think':
+      return streamText(client, sessionId, 'agent_thought_chunk', step.text)
+    case 'wait':
+      return sleep(step.ms, undefined, { signal }).catch(() => {})
+    case 'exit':
+      process.exit(step.code)
     case 'callTool': {
       const call = { type: 'callTool', sessionId, server: step.server, tool: step.tool, arguments: step.arguments } as const
       try {
@@ -124,13 +147,27 @@ async function runStep(client: AgentContext, sessionId: string, session: Session
 }
 
 agent({ name: 'fake-agent' })
-  .onRequest(methods.agent.initialize, () => ({
-    protocolVersion: PROTOCOL_VERSION,
-    agentCapabilities: { mcpCapabilities: { http: true } }
-  }))
+  .onRequest(methods.agent.initialize, ({ params }) => {
+    appendFakeAgentLog(logPath, {
+      type: 'initialize',
+      pid: process.pid,
+      clientCapabilities: params.clientCapabilities
+    })
+    return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: { mcpCapabilities: { http: true } } }
+  })
   .onRequest(methods.agent.session.new, ({ params }) => {
     const sessionId = `session-${nextSessionId++}`
     sessions.set(sessionId, { mcpServers: params.mcpServers })
+    appendFakeAgentLog(logPath, {
+      type: 'newSession',
+      sessionId,
+      cwd: params.cwd,
+      mcpServers: params.mcpServers.map((server) => ({
+        name: server.name,
+        url: 'url' in server ? server.url : undefined
+      })),
+      meta: params._meta
+    })
     return { sessionId }
   })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
@@ -147,7 +184,7 @@ agent({ name: 'fake-agent' })
         if (activeTurn.signal.aborted) {
           break
         }
-        await runStep(client, params.sessionId, session, step)
+        await runStep(client, params.sessionId, session, step, activeTurn.signal)
       }
     } finally {
       session.activeTurn = undefined
@@ -155,6 +192,7 @@ agent({ name: 'fake-agent' })
     return { stopReason: activeTurn.signal.aborted ? 'cancelled' : 'end_turn' }
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
+    appendFakeAgentLog(logPath, { type: 'cancel', sessionId: params.sessionId })
     sessions.get(params.sessionId)?.activeTurn?.abort()
   })
   .connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)))

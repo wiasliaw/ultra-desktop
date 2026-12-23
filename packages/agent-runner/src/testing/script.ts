@@ -16,6 +16,9 @@ const toolKind = z.enum([
 
 const step = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('say'), text: z.string().min(1) }),
+  z.strictObject({ type: z.literal('think'), text: z.string().min(1) }),
+  z.strictObject({ type: z.literal('wait'), ms: z.number().int().nonnegative() }),
+  z.strictObject({ type: z.literal('exit'), code: z.number().int().min(0).max(255) }),
   z.strictObject({
     type: z.literal('callTool'),
     server: z.string().min(1),
