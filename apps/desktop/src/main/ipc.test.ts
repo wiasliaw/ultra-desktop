@@ -1,0 +1,55 @@
+import { describe, expect, it, vi } from 'vitest'
+
+const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+
+vi.mock('electron', () => ({
+  BrowserWindow: { getAllWindows: () => [] },
+  clipboard: { writeText: vi.fn() },
+  ipcMain: {
+    handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => handlers.set(channel, handler)
+  }
+}))
+
+const { registerIpc } = await import('./ipc')
+const { IpcChannel } = await import('../shared/ultra-api')
+
+/** A service whose every method is a spy, so the test sees any call that got through. */
+function spyService(): { service: never; calls: () => number } {
+  const spies = new Map<string | symbol, ReturnType<typeof vi.fn>>()
+  const service = new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        if (!spies.has(name)) spies.set(name, vi.fn(async () => []))
+        return spies.get(name)
+      }
+    }
+  ) as never
+  return { service, calls: () => [...spies.entries()].filter(([name]) => name !== 'onChange').reduce((sum, [, spy]) => sum + spy.mock.calls.length, 0) }
+}
+
+describe('registerIpc', () => {
+  it('refuses every call that does not come from the top frame of the app window', async () => {
+    const gateway = spyService()
+    const chat = spyService()
+    registerIpc({ gateway: gateway.service, chat: chat.service, env: {} })
+
+    const invokable = Object.values(IpcChannel).filter((channel) => handlers.has(channel))
+    expect(invokable.length).toBeGreaterThan(8)
+    expect(invokable).toContain(IpcChannel.chatResolveApproval)
+    expect(invokable).toContain(IpcChannel.connectorsRemove)
+
+    const mainFrame = { name: 'app' }
+    const artifactFrame = { name: 'artifact' }
+    for (const channel of invokable) {
+      const fromFrame = { senderFrame: artifactFrame, sender: { mainFrame } }
+      expect(() => handlers.get(channel)!(fromFrame, 'a', 'b', 'c', {}), channel).toThrow('only available to the app window')
+      // A frame that went away while the call travelled has no senderFrame.
+      expect(() => handlers.get(channel)!({ senderFrame: null, sender: { mainFrame } }, 'a'), channel).toThrow()
+    }
+    expect(gateway.calls() + chat.calls()).toBe(0)
+
+    await handlers.get(IpcChannel.connectorsList)!({ senderFrame: mainFrame, sender: { mainFrame } })
+    expect(gateway.calls()).toBe(1)
+  })
+})

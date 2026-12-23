@@ -19,7 +19,7 @@ it('does not import electron', async () => {
   const importers: string[] = []
   for (const file of files) {
     const source = await readFile(new URL(file, packageRoot), 'utf8')
-    if (/(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"]electron['"]/.test(source)) importers.push(file)
+    if (/(?:\bfrom|\bimport|\bimport\s*\(|\brequire\s*\()\s*['"]electron(?:\/[^'"]*)?['"]/.test(source)) importers.push(file)
   }
   expect(importers).toEqual([])
 })
