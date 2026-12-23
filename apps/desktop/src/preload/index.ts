@@ -25,6 +25,14 @@ const api: UltraApi = {
     reset: () => ipcRenderer.invoke(IpcChannel.chatReset),
     resolveApproval: (callId, decision) => ipcRenderer.invoke(IpcChannel.chatResolveApproval, callId, decision),
     onEvent: (listener) => subscribe(IpcChannel.chatEvent, listener)
+  },
+  artifacts: {
+    list: () => ipcRenderer.invoke(IpcChannel.artifactsList),
+    open: (id) => ipcRenderer.invoke(IpcChannel.artifactsOpen, id),
+    approve: (id) => ipcRenderer.invoke(IpcChannel.artifactsApprove, id),
+    remove: (id) => ipcRenderer.invoke(IpcChannel.artifactsRemove, id),
+    callTool: (id, connector, tool, args) => ipcRenderer.invoke(IpcChannel.artifactsCallTool, id, connector, tool, args),
+    onEvent: (listener) => subscribe(IpcChannel.artifactsEvent, listener)
   }
 }
 

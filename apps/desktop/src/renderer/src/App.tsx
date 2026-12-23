@@ -1,12 +1,14 @@
 import { SquarePen } from 'lucide-react'
 import { useEffect } from 'react'
+import { ArtifactPanel } from '@/components/artifacts/ArtifactPanel'
+import { ArtifactsSection } from '@/components/artifacts/ArtifactsSection'
 import { ChatView } from '@/components/chat/ChatView'
 import { ConnectorsSection } from '@/components/connectors/ConnectorsSection'
 import { ClaudeGuide } from '@/components/setup/ClaudeGuide'
 import { AppShell } from '@/components/shell/AppShell'
-import { SidebarEmpty, SidebarSection } from '@/components/shell/Sidebar'
 import { Welcome } from '@/components/shell/Welcome'
 import { Button } from '@/components/ui/button'
+import { useArtifacts } from '@/hooks/use-artifacts'
 import { useChat } from '@/hooks/use-chat'
 import { useConnectors } from '@/hooks/use-connectors'
 import { usePersistentState } from '@/hooks/use-persistent-state'
@@ -22,6 +24,7 @@ export function App() {
   useEffect(check, [])
   const connectors = useConnectors()
   const chat = useChat()
+  const artifacts = useArtifacts()
 
   const firstMessage = chat.items.find((item) => item.kind === 'user')?.text
   const title = status !== 'ready' ? undefined : firstMessage ? firstMessage.slice(0, TITLE_LENGTH) : 'New chat'
@@ -29,6 +32,11 @@ export function App() {
   return (
     <AppShell
       title={title}
+      panel={
+        artifacts.current && (
+          <ArtifactPanel artifact={artifacts.current} onApprove={() => void artifacts.approve()} onClose={artifacts.close} />
+        )
+      }
       sidebar={
         <>
           <Button
@@ -40,9 +48,12 @@ export function App() {
             <SquarePen className="text-muted-foreground" />
             New chat
           </Button>
-          <SidebarSection title="Artifacts">
-            <SidebarEmpty>Artifacts that the agent builds appear here.</SidebarEmpty>
-          </SidebarSection>
+          <ArtifactsSection
+            entries={artifacts.entries}
+            openId={artifacts.current?.id}
+            onOpen={artifacts.open}
+            onRemove={(id) => void artifacts.remove(id)}
+          />
           <ConnectorsSection connectors={connectors} />
         </>
       }
@@ -52,7 +63,7 @@ export function App() {
           Checking your AI account
         </p>
       ) : status === 'ready' ? (
-        <ChatView chat={chat} empty={<Welcome hasConnectors={connectors.length > 0} />} />
+        <ChatView chat={chat} empty={<Welcome hasConnectors={connectors.length > 0} />} onOpenArtifact={artifacts.open} />
       ) : (
         <ClaudeGuide status={status} onCheckAgain={check} />
       )}
