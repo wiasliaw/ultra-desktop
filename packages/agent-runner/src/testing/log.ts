@@ -1,8 +1,16 @@
-import type { ContentBlock, RequestPermissionOutcome } from '@agentclientprotocol/sdk'
+import type { ClientCapabilities, ContentBlock, RequestPermissionOutcome } from '@agentclientprotocol/sdk'
 import { appendFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
 export type FakeAgentLogEntry =
+  | { type: 'initialize'; pid: number; clientCapabilities?: ClientCapabilities }
+  | {
+      type: 'newSession'
+      sessionId: string
+      cwd: string
+      mcpServers: { name: string; url?: string }[]
+      meta?: Record<string, unknown> | null
+    }
   | { type: 'prompt'; sessionId: string; prompt: ContentBlock[] }
   | ({ type: 'callTool'; sessionId: string; server: string; tool: string; arguments?: Record<string, unknown> } & (
       | { result: unknown }

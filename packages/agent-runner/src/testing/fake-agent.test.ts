@@ -136,6 +136,13 @@ it('plays each turn of the script and logs prompts, tool results and permission 
 
     const toolCallIds = permissionRequests.map((request) => request.toolCall.toolCallId)
     expect(await readFakeAgentLog(logPath)).toEqual([
+      expect.objectContaining({ type: 'initialize', pid: child.pid }),
+      {
+        type: 'newSession',
+        sessionId,
+        cwd: dir,
+        mcpServers: [{ name: 'http-server', url: `http://127.0.0.1:${port}/mcp` }, { name: 'stdio-server' }]
+      },
       { type: 'prompt', sessionId, prompt: [{ type: 'text', text: 'first' }] },
       {
         type: 'callTool',
@@ -176,7 +183,7 @@ it('plays each turn of the script and logs prompts, tool results and permission 
 
 it.each([
   ['a step misses a field', [{ type: 'say' }, { type: 'end' }]],
-  ['a step has an unknown type', [{ type: 'think', text: 'hmm' }, { type: 'end' }]],
+  ['a step has an unknown type', [{ type: 'shrug', text: 'hmm' }, { type: 'end' }]],
   ['the last step is not end', [{ type: 'say', text: 'no end' }]]
 ])('exits at startup when %s', async (_, script) => {
   const { exited } = await startAgent(script)
