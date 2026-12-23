@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+@import '../../shared/theme.css';
 
 @theme inline {
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang TC', sans-serif;
@@ -31,60 +32,6 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 10px);
-}
-
-:root {
-  color-scheme: light dark;
-  --radius: 0.5rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.2 0.005 270);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.005 270);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.005 270);
-  --primary: oklch(0.24 0.006 270);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.962 0.002 270);
-  --secondary-foreground: oklch(0.24 0.006 270);
-  --muted: oklch(0.962 0.002 270);
-  --muted-foreground: oklch(0.52 0.008 270);
-  --accent: oklch(0.955 0.003 270);
-  --accent-foreground: oklch(0.24 0.006 270);
-  --destructive: oklch(0.56 0.21 27);
-  --success: oklch(0.6 0.14 155);
-  --warning: oklch(0.7 0.15 70);
-  --border: oklch(0.918 0.003 270);
-  --input: oklch(0.89 0.004 270);
-  --ring: oklch(0.62 0.12 262);
-  --sidebar: oklch(0.975 0.002 270);
-  --sidebar-accent: oklch(0.935 0.004 270);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: oklch(0.19 0.004 270);
-    --foreground: oklch(0.94 0.003 270);
-    --card: oklch(0.225 0.005 270);
-    --card-foreground: oklch(0.94 0.003 270);
-    --popover: oklch(0.245 0.005 270);
-    --popover-foreground: oklch(0.94 0.003 270);
-    --primary: oklch(0.93 0.003 270);
-    --primary-foreground: oklch(0.2 0.005 270);
-    --secondary: oklch(0.27 0.005 270);
-    --secondary-foreground: oklch(0.94 0.003 270);
-    --muted: oklch(0.27 0.005 270);
-    --muted-foreground: oklch(0.68 0.008 270);
-    --accent: oklch(0.285 0.006 270);
-    --accent-foreground: oklch(0.94 0.003 270);
-    --destructive: oklch(0.68 0.19 25);
-    --success: oklch(0.72 0.15 155);
-    --warning: oklch(0.78 0.14 75);
-    --border: oklch(0.3 0.006 270);
-    --input: oklch(0.34 0.007 270);
-    --ring: oklch(0.62 0.12 262);
-    --sidebar: oklch(0.165 0.004 270);
-    --sidebar-accent: oklch(0.25 0.006 270);
-  }
 }
 
 @layer base {
@@ -125,4 +72,109 @@
 @utility scroll-thin {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--foreground) 18%, transparent) transparent;
+}
+
+.markdown {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown table,
+.markdown blockquote {
+  margin: 0.75em 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 1.4em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.markdown h1 {
+  font-size: 1.25rem;
+}
+.markdown h2 {
+  font-size: 1.125rem;
+}
+.markdown h3,
+.markdown h4 {
+  font-size: 1rem;
+}
+.markdown ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.markdown ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.markdown li {
+  margin: 0.2em 0;
+}
+.markdown li > p {
+  margin: 0.2em 0;
+}
+.markdown code {
+  border-radius: 0.3rem;
+  background: var(--muted);
+  padding: 0.12em 0.35em;
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+.markdown pre {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  padding: 0.75rem 0.9rem;
+  line-height: 1.55;
+}
+.markdown pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.8125rem;
+}
+.markdown blockquote {
+  border-left: 2px solid var(--border);
+  padding-left: 0.9em;
+  color: var(--muted-foreground);
+}
+.markdown table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.markdown th,
+.markdown td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.4em 0.9em 0.4em 0;
+  text-align: left;
+}
+.markdown th {
+  font-weight: 600;
+}
+.markdown hr {
+  margin: 1.2em 0;
+  border-color: var(--border);
+}
+.markdown strong {
+  font-weight: 600;
+}
+
+/* Calls that follow each other read as one block of activity. */
+[data-tool-row] + [data-tool-row] {
+  margin-top: -0.5rem;
 }

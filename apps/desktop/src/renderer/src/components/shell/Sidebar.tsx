@@ -1,11 +1,21 @@
 import { PanelLeft } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode, Ref } from 'react'
 import { cn } from '@/lib/utils'
 import { IconButton } from './IconButton'
 
 export const SIDEBAR_WIDTH = 272
 
-export function Sidebar({ collapsed, onCollapse, children }: { collapsed: boolean; onCollapse: () => void; children: ReactNode }) {
+export function Sidebar({
+  collapsed,
+  onCollapse,
+  collapseButtonRef,
+  children
+}: {
+  collapsed: boolean
+  onCollapse: (event: MouseEvent) => void
+  collapseButtonRef: Ref<HTMLButtonElement>
+  children: ReactNode
+}) {
   return (
     <aside
       aria-label="Sidebar"
@@ -19,7 +29,7 @@ export function Sidebar({ collapsed, onCollapse, children }: { collapsed: boolea
     >
       <div style={{ width: SIDEBAR_WIDTH }} className="flex h-full flex-col">
         <div className="app-drag flex h-12 shrink-0 items-center justify-end px-2.5">
-          <IconButton label="Hide sidebar" onClick={onCollapse}>
+          <IconButton ref={collapseButtonRef} label="Hide sidebar" onClick={onCollapse}>
             <PanelLeft />
           </IconButton>
         </div>

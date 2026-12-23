@@ -11,6 +11,7 @@
     "test": "vitest run --dir src",
     "typecheck": "tsc -p .",
     "screenshots": "SCREENSHOT_DIR=../../docs/screenshots pnpm test:e2e e2e/screenshots.spec.ts",
+    "acceptance": "node node_modules/electron/install.js && electron-vite build && node acceptance/run.ts",
     "test:e2e": "node node_modules/electron/install.js && electron-vite build && electron-vite build -c e2e/harness/electron.vite.config.ts --ignoreConfigWarning && playwright test"
   },
   "devDependencies": {
@@ -25,6 +26,7 @@
     "vite": "^8.4.1"
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "^0.118.0",
     "@tailwindcss/vite": "^4.3.5",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -32,6 +34,8 @@
     "radix-ui": "^1.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.5.0",
