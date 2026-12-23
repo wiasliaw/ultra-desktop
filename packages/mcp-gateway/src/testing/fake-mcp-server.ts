@@ -13,6 +13,7 @@ export interface FakeTool {
 export interface FakeMcpServer extends FakeOAuthServer {
   readonly calls: readonly { readonly tool: string; readonly args: Record<string, unknown> }[]
   failNextMcpRequests(count: number): void
+  echoTokenInNextMcpRequest(): void
 }
 
 export async function startFakeMcpServer(options: {
@@ -26,6 +27,7 @@ export async function startFakeMcpServer(options: {
   const { name, title, tools, requireAuth = true, authorizationEndpoint, port } = options
   const calls: { tool: string; args: Record<string, unknown> }[] = []
   let requestsToFail = 0
+  let echoToken = false
 
   const handler = toNodeHandler(
     createMcpHandler(() => {
@@ -47,6 +49,11 @@ export async function startFakeMcpServer(options: {
     port,
     async handleMcp({ request, response, body, hasValidToken }) {
       const authorized = hasValidToken || !requireAuth
+      if (authorized && echoToken) {
+        echoToken = false
+        response.writeHead(500, { 'content-type': 'text/plain' }).end(`cannot serve ${request.headers.authorization}`)
+        return
+      }
       if (authorized && requestsToFail === 0) {
         await handler(request, response, request.method === 'POST' ? body : undefined)
         return
@@ -63,6 +70,9 @@ export async function startFakeMcpServer(options: {
     calls,
     failNextMcpRequests(count: number) {
       requestsToFail = count
+    },
+    echoTokenInNextMcpRequest() {
+      echoToken = true
     }
   })
 }

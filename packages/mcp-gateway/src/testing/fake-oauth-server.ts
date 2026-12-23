@@ -22,8 +22,10 @@ export interface FakeOAuthServer {
   readonly mcpUrl: string
   readonly received: readonly ReceivedRequest[]
   readonly tokenResponses: readonly TokenResponse[]
+  readonly clientSecrets: readonly string[]
   denyAuthorization: boolean
   rejectRefresh: boolean
+  tokenErrorFormat: 'json' | 'text'
   close(): Promise<void>
 }
 
@@ -56,6 +58,7 @@ export async function startFakeOAuthServer(
   const refreshTokens = new Map<string, { readonly clientId: string; readonly scope: string }>()
   const received: ReceivedRequest[] = []
   const tokenResponses: TokenResponse[] = []
+  const clientSecrets: string[] = []
 
   const httpServer = createServer((request, response) => {
     void handle(request, response).catch((error: unknown) => {
@@ -74,8 +77,10 @@ export async function startFakeOAuthServer(
     mcpUrl,
     received,
     tokenResponses,
+    clientSecrets,
     denyAuthorization: false,
     rejectRefresh: false,
+    tokenErrorFormat: 'json',
     close: () =>
       new Promise<void>((resolve) => {
         httpServer.close(() => resolve())
@@ -133,7 +138,14 @@ export async function startFakeOAuthServer(
       }
       const clientId = `fake-client-${clients.size + 1}`
       clients.set(clientId, redirectUris.map(String))
-      json(response, 201, { ...body, client_id: clientId, client_id_issued_at: Math.floor(Date.now() / 1000) })
+      const clientSecret = `fake-client-secret-${randomBytes(18).toString('base64url')}`
+      clientSecrets.push(clientSecret)
+      json(response, 201, {
+        ...body,
+        client_id: clientId,
+        client_secret: clientSecret,
+        client_id_issued_at: Math.floor(Date.now() / 1000)
+      })
     } else if (route === 'GET /authorize') {
       const redirectUris = clients.get(query.client_id ?? '')
       const redirectUri = query.redirect_uri ?? ''
@@ -179,7 +191,9 @@ export async function startFakeOAuthServer(
       } else if (body.grant_type === 'refresh_token') {
         const grant = refreshTokens.get(String(body.refresh_token))
         if (state.rejectRefresh || !grant || grant.clientId !== body.client_id) {
-          json(response, 400, { error: 'invalid_grant' })
+          const message = `refresh token ${String(body.refresh_token)} was revoked`
+          if (state.tokenErrorFormat === 'json') json(response, 400, { error: 'invalid_grant', error_description: message })
+          else response.writeHead(400, { 'content-type': 'text/plain' }).end(message)
           return
         }
         refreshTokens.delete(String(body.refresh_token))

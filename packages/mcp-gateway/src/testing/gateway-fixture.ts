@@ -68,7 +68,8 @@ export function createFixture(options: { readonly reservedIds?: readonly string[
   }
 
   function issuedSecrets(): string[] {
-    const oauth = servers.flatMap(({ tokenResponses, received }) => [
+    const oauth = servers.flatMap(({ tokenResponses, clientSecrets, received }) => [
+      ...clientSecrets,
       ...tokenResponses.flatMap((tokens) => [tokens.access_token, tokens.refresh_token]),
       ...received.filter(({ path }) => path === '/token').flatMap(({ body }) => [body.code, body.code_verifier])
     ])
@@ -76,7 +77,7 @@ export function createFixture(options: { readonly reservedIds?: readonly string[
   }
 
   function leakedSecrets(): string[] {
-    const text = outputs.join('\n')
+    const text = [...outputs, disk.connectors].join('\n')
     return issuedSecrets().filter((secret) => text.includes(secret))
   }
   onTestFinished(() => expect(leakedSecrets()).toEqual([]))
