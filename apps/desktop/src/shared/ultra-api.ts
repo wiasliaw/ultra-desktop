@@ -1,3 +1,4 @@
+import type { ArtifactEvent, ArtifactListEntry, ArtifactToolResult, OpenArtifactResult, ToolApproval } from './artifacts'
 import type { ApprovalDecision, ChatEvent, ChatState } from './chat'
 
 export type ClaudeStatus = 'not-installed' | 'logged-out' | 'ready'
@@ -29,11 +30,21 @@ export interface ChatApi {
   onEvent(listener: (event: ChatEvent) => void): () => void
 }
 
+export interface ArtifactsApi {
+  list(): Promise<readonly ArtifactListEntry[]>
+  open(id: string): Promise<OpenArtifactResult>
+  approve(id: string, version: string, shown: readonly ToolApproval[]): Promise<OpenArtifactResult>
+  remove(id: string): Promise<void>
+  callTool(id: string, connector: string, tool: string, args: unknown): Promise<ArtifactToolResult>
+  onEvent(listener: (event: ArtifactEvent) => void): () => void
+}
+
 export interface UltraApi {
   checkClaudeStatus(): Promise<ClaudeStatus>
   copyText(text: string): Promise<void>
   readonly connectors: ConnectorsApi
   readonly chat: ChatApi
+  readonly artifacts: ArtifactsApi
 }
 
 export const IpcChannel = {
@@ -50,7 +61,13 @@ export const IpcChannel = {
   chatStop: 'chat:stop',
   chatReset: 'chat:reset',
   chatResolveApproval: 'chat:resolve-approval',
-  chatEvent: 'chat:event'
+  chatEvent: 'chat:event',
+  artifactsList: 'artifacts:list',
+  artifactsOpen: 'artifacts:open',
+  artifactsApprove: 'artifacts:approve',
+  artifactsRemove: 'artifacts:remove',
+  artifactsCallTool: 'artifacts:call-tool',
+  artifactsEvent: 'artifacts:event'
 } as const
 
 declare global {

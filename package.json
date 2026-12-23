@@ -7,6 +7,7 @@
     "build": "pnpm --filter ultra-desktop build",
     "test": "pnpm -r --no-bail test",
     "test:e2e": "pnpm --filter ultra-desktop test:e2e",
+    "acceptance": "pnpm --filter ultra-desktop acceptance",
     "typecheck": "pnpm -r --no-bail typecheck"
   },
   "devDependencies": {

@@ -4,7 +4,7 @@ import type { McpGateway } from '@ultra-desktop/mcp-gateway'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createChatService, type ChatService } from './chat-service'
 
 let dir: string
@@ -12,6 +12,7 @@ let logPath: string
 let agent: AgentDefinition
 let releaseAgent: () => void
 let chat: ChatService
+let onAgentResolved: () => void
 
 const noConnectors = { list: async () => [], onChange: () => () => undefined } as unknown as McpGateway
 const isAlive = (pid: number) => {
@@ -34,6 +35,7 @@ beforeEach(async () => {
   await writeFile(logPath, '')
   agent = { id: 'fake-agent', ...fakeAgentCommand({ scriptPath, logPath }) }
 
+  onAgentResolved = () => undefined
   // The test decides when the agent becomes known, so it can act while the agent starts.
   let release = () => undefined as void
   const held = new Promise<void>((resolve) => (release = resolve))
@@ -43,6 +45,7 @@ beforeEach(async () => {
     hostTools: [],
     resolveAgent: async () => {
       await held
+      onAgentResolved()
       return agent
     },
     workspaceDir: join(dir, 'workspace'),
@@ -92,14 +95,20 @@ describe('while the agent starts', () => {
     expect(pids.filter(isAlive)).toHaveLength(1)
   })
 
-  it('a reset resolves only after the agent that still started is gone', async () => {
-    const turn = chat.send('Hello')
-    const reset = chat.reset()
+  it('a reset while the agent process starts resolves after that process is gone, and so does a second reset', async () => {
+    const resets: Promise<void>[] = []
+    // A timer runs after the service went on to start the process.
+    onAgentResolved = () => setTimeout(() => resets.push(chat.reset(), chat.reset()), 0)
     releaseAgent()
-    await reset
-    await turn
+    const turn = chat.send('Hello')
 
-    expect((await agentPids()).filter(isAlive)).toEqual([])
+    await vi.waitFor(() => expect(resets).toHaveLength(2))
+    await resets[1]
+
+    const pids = await agentPids()
+    expect(pids).toHaveLength(1)
+    expect(pids.filter(isAlive)).toEqual([])
+    await Promise.all([resets[0], turn])
     expect(await prompts()).toEqual([])
   })
 })

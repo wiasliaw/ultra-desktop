@@ -4,3 +4,4 @@ dist
 test-results
 playwright-report
 out-e2e
+acceptance-results

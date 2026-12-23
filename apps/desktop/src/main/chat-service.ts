@@ -62,6 +62,8 @@ export function createChatService(options: ChatServiceOptions): ChatService {
   const { gateway, hostTools, resolveAgent, workspaceDir, env, log, emit } = options
   let state = emptyChat
   let conversation: Conversation | undefined
+  // Conversations whose agent still stops. A reset waits for all of them, so the app never quits before an agent is gone.
+  const closing = new Set<Promise<void>>()
   let stopRequested = false
   let counter = 0
   let textId: string | undefined
@@ -85,8 +87,12 @@ export function createChatService(options: ChatServiceOptions): ChatService {
     current.closed = true
     if (conversation === current) conversation = undefined
     denyPendingApprovals(current)
-    await current.opening.catch(() => undefined)
-    await Promise.allSettled([current.session?.close(), current.endpoint?.close()])
+    const stopped = current.opening
+      .catch(() => undefined)
+      .then(() => Promise.allSettled([current.session?.close(), current.endpoint?.close()]))
+      .then(() => undefined)
+    closing.add(stopped)
+    await stopped.finally(() => closing.delete(stopped))
   }
 
   async function fail(current: Conversation, message: string): Promise<void> {
@@ -242,7 +248,8 @@ export function createChatService(options: ChatServiceOptions): ChatService {
         denyPendingApprovals(current)
       }
       dispatch({ type: 'reset' })
-      if (current) await close(current)
+      if (current) void close(current)
+      await Promise.all(closing)
     },
 
     resolveApproval(callId, decision) {
