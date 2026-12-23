@@ -15,7 +15,7 @@ export interface AgentProcess {
   readonly stdout: Readable
   readonly exited: Promise<AgentExit>
   terminate(): Promise<void>
-  terminateUnlessItExits(): Promise<void>
+  exitsSoon(): Promise<boolean>
 }
 
 const STDERR_LIMIT_BYTES = 4096
@@ -58,8 +58,9 @@ export async function startAgentProcess(options: {
   const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
   child.on('error', () => {})
   await once(child, 'spawn')
-  child.stdout.on('error', () => {})
-  child.stderr.on('error', () => {})
+  for (const stream of [child.stdin, child.stdout, child.stderr]) {
+    stream.on('error', () => {})
+  }
 
   const pid = child.pid as number
   let termination: Promise<void> | undefined
@@ -70,21 +71,18 @@ export async function startAgentProcess(options: {
     stderr = lastBytes(redact(stderr + text), STDERR_LIMIT_BYTES)
   })
 
-  const exited = new Promise<AgentExit>((resolve) => {
-    const closed = new Promise((resolveClosed) => child.once('close', resolveClosed))
-    child.once('exit', async (code, signal) => {
-      await Promise.race([closed, terminate().then(() => sleep(SETTLE_MS))])
-      child.stdout.destroy()
-      child.stderr.destroy()
-      resolve({ code, signal, stderr })
-    })
+  const closed = new Promise((resolve) => child.once('close', resolve))
+  const exit = new Promise<Pick<AgentExit, 'code' | 'signal'>>((resolve) =>
+    child.once('exit', (code, signal) => resolve({ code, signal }))
+  )
+  const exited = exit.then(async (status) => {
+    await Promise.race([closed, terminate().then(() => sleep(SETTLE_MS, undefined, { ref: false }))])
+    child.stdout.destroy()
+    child.stderr.destroy()
+    return { ...status, stderr }
   })
 
-  const terminateUnlessItExits = async () => {
-    await Promise.race([exited, sleep(SETTLE_MS, undefined, { ref: false })])
-    await terminate()
-  }
-  child.stdin.on('error', terminateUnlessItExits)
+  const exitsSoon = () => Promise.race([exit.then(() => true), sleep(SETTLE_MS, false, { ref: false })])
 
-  return { pid, stdin: child.stdin, stdout: child.stdout, exited, terminate, terminateUnlessItExits }
+  return { pid, stdin: child.stdin, stdout: child.stdout, exited, terminate, exitsSoon }
 }

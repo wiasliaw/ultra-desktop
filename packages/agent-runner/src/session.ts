@@ -52,16 +52,18 @@ export class AgentExitedError extends Error {
   override readonly name = 'AgentExitedError'
   readonly exit: AgentExit
 
-  constructor(exit: AgentExit) {
-    super(`the agent process ${describeExit(exit)}`)
+  constructor(exit: AgentExit, connectionFailure?: string) {
+    super(`the agent process ${describeExit(exit, connectionFailure)}`)
     this.exit = exit
   }
 }
 
 const DEFAULT_START_TIMEOUT_MS = 60_000
+const MIN_SECRET_LENGTH = 8
 
-function describeExit({ code, signal }: AgentExit): string {
-  return signal ? `was stopped by ${signal}` : `exited with code ${code}`
+function describeExit({ code, signal }: AgentExit, connectionFailure?: string): string {
+  const exit = signal ? `was stopped by ${signal}` : `exited with code ${code}`
+  return connectionFailure ? `${exit} after the connection failed: ${connectionFailure}` : exit
 }
 
 function describeError(error: unknown): string {
@@ -76,7 +78,7 @@ function createRedactor(mcpServers: readonly McpServerConfig[]): (text: string) 
   const secrets = mcpServers
     .flatMap((server) => server.headers)
     .flatMap(({ value }) => [value, value.slice(value.indexOf(' ') + 1)])
-    .filter((secret) => secret !== '')
+    .filter((secret) => secret.length >= MIN_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length)
   return (text) => secrets.reduce((result, secret) => result.replaceAll(secret, '[redacted]'), text)
 }
@@ -105,7 +107,23 @@ function streamOf({ stdin, stdout }: AgentProcess) {
   const input = new WritableStream<Uint8Array>({
     write: (chunk) => new Promise((resolve) => stdin.write(chunk, () => resolve()))
   })
-  return ndJsonStream(input, ReadableStream.from<Uint8Array>(stdout))
+  // Built by hand: ReadableStream.from is missing from the DOM types that the
+  // desktop app compiles this file with.
+  const chunks = stdout[Symbol.asyncIterator]()
+  const output = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await chunks.next()
+      if (done) {
+        controller.close()
+      } else {
+        controller.enqueue(value)
+      }
+    },
+    cancel(reason) {
+      stdout.destroy(reason)
+    }
+  })
+  return ndJsonStream(input, output)
 }
 
 async function openSession(
@@ -170,11 +188,25 @@ export async function startAgentSession(options: {
   }).catch((error: unknown) => {
     throw startError(describeError(error))
   })
-  const { pid, stdin, exited, terminate } = agentProcess
+  const { pid, stdin, stdout, exited, terminate, exitsSoon } = agentProcess
 
   let sessionId: string | undefined
   let onUpdate: ((update: AgentUpdate) => void) | undefined
   let closing: Promise<void> | undefined
+  let connectionFailure: string | undefined
+
+  const failConnection = (reason: string) => {
+    if (!closing && !connectionFailure) {
+      connectionFailure = redact(reason)
+      log.warn(`the connection to agent ${agent.id} failed: ${connectionFailure}`)
+    }
+    void terminate()
+  }
+  const failConnectionUnlessItExits = async (reason: string) => {
+    if (!(await exitsSoon())) {
+      failConnection(reason)
+    }
+  }
 
   const connection = client({ name: 'agent-runner' })
     .onNotification(methods.client.session.update, ({ params }) => {
@@ -182,11 +214,9 @@ export async function startAgentSession(options: {
       if (!update || params.sessionId !== sessionId) {
         return
       }
-      try {
-        onUpdate?.(update)
-      } catch (error) {
-        log.warn(redact(`the update handler of agent ${agent.id} threw: ${describeError(error)}`))
-      }
+      void (async () => onUpdate?.(update))().catch((error: unknown) => {
+        log.warn(redact(`the update handler of agent ${agent.id} failed: ${describeError(error)}`))
+      })
     })
     .onRequest(methods.client.session.requestPermission, ({ params }) => {
       log.info(`refused a permission request of agent ${agent.id} (${params.toolCall.kind ?? 'unknown kind'})`)
@@ -194,7 +224,12 @@ export async function startAgentSession(options: {
     })
     .connect(streamOf(agentProcess))
 
-  void connection.closed.then(agentProcess.terminateUnlessItExits)
+  stdin.on('error', (error) => failConnectionUnlessItExits(describeError(error)))
+  void connection.closed.then(() =>
+    stdout.errored
+      ? failConnection(describeError(stdout.errored))
+      : failConnectionUnlessItExits('the agent closed its stdout')
+  )
 
   const close = () =>
     (closing ??= (async () => {
@@ -211,7 +246,7 @@ export async function startAgentSession(options: {
       await close()
     }
     const exit = await exited
-    throw startError(disconnected ? `the process ${describeExit(exit)}` : describeError(error), exit.stderr)
+    throw startError(disconnected ? `the process ${describeExit(exit, connectionFailure)}` : describeError(error), exit.stderr)
   }
 
   log.info(`started agent ${agent.id} (pid ${pid})`)
@@ -236,7 +271,7 @@ export async function startAgentSession(options: {
         throw new Error('the agent already runs a prompt')
       }
       if (closing || connection.signal.aborted) {
-        throw new AgentExitedError(await exited)
+        throw new AgentExitedError(await exited, connectionFailure)
       }
       onUpdate = handler
       try {
@@ -254,7 +289,7 @@ export async function startAgentSession(options: {
       } finally {
         onUpdate = undefined
       }
-      throw new AgentExitedError(await exited)
+      throw new AgentExitedError(await exited, connectionFailure)
     }
   }
 }

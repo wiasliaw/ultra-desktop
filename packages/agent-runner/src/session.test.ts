@@ -1,11 +1,13 @@
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler } from '@modelcontextprotocol/server'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentExitedError,
@@ -51,23 +53,26 @@ afterEach(async () => {
   expect(logLines.join('\n')).not.toContain(TOKEN)
 })
 
-function gateway(): McpServerConfig {
+function gateway(headers: McpServerConfig['headers'] = []): McpServerConfig {
   const { port } = httpServer.address() as AddressInfo
   return {
     name: 'gateway',
     url: `http://127.0.0.1:${port}/mcp`,
-    headers: [{ name: 'Authorization', value: `Bearer ${TOKEN}` }]
+    headers: [{ name: 'Authorization', value: `Bearer ${TOKEN}` }, ...headers]
   }
 }
 
-async function start(agent: AgentDefinition, options: { startTimeoutMs?: number } = {}): Promise<AgentSession> {
+async function start(
+  agent: AgentDefinition,
+  { startTimeoutMs, headers }: { startTimeoutMs?: number; headers?: McpServerConfig['headers'] } = {}
+): Promise<AgentSession> {
   const session = await startAgentSession({
     agent,
     cwd: dir,
-    mcpServers: [gateway()],
+    mcpServers: [gateway(headers)],
     env: process.env,
     log: { info: (message) => logLines.push(message), warn: (message) => logLines.push(message) },
-    ...options
+    startTimeoutMs
   })
   sessions.push(session)
   return session
@@ -79,9 +84,13 @@ async function startFakeAgent(script: FakeAgentScript, sessionMeta?: Record<stri
   return start({ id: 'fake', ...fakeAgentCommand({ scriptPath, logPath: join(dir, 'log.jsonl') }), sessionMeta })
 }
 
-async function logEntry<Type extends FakeAgentLogEntry['type']>(type: Type) {
+async function logEntries<Type extends FakeAgentLogEntry['type']>(type: Type) {
   const entries = await readFakeAgentLog(join(dir, 'log.jsonl'))
-  return entries.find((entry): entry is Extract<FakeAgentLogEntry, { type: Type }> => entry.type === type)
+  return entries.filter((entry): entry is Extract<FakeAgentLogEntry, { type: Type }> => entry.type === type)
+}
+
+async function logEntry<Type extends FakeAgentLogEntry['type']>(type: Type) {
+  return (await logEntries(type))[0]
 }
 
 const RAW_AGENT = `
@@ -184,6 +193,15 @@ describe('prompt', () => {
     expect(await session.prompt('one', broken)).toEqual({ stopReason: 'end_turn' })
     expect(logLines.join('\n')).toContain('broken handler')
   })
+
+  it('logs the failure of an async update handler', async () => {
+    const session = await startFakeAgent([{ type: 'say', text: 'hey' }, { type: 'end' }])
+    const broken = async () => {
+      throw new Error(`broken ${TOKEN}`)
+    }
+    expect(await session.prompt('one', broken)).toEqual({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(logLines.join('\n')).toContain('broken [redacted]'))
+  })
 })
 
 describe('session/new and initialize', () => {
@@ -264,13 +282,17 @@ describe('cancel', () => {
     })
     expect(await result).toEqual({ stopReason: 'cancelled' })
     expect(updates).toEqual([{ type: 'message', text: 'a' }])
+    expect(await logEntries('cancel')).toHaveLength(1)
   })
 
-  it('does nothing when no prompt runs', async () => {
-    const session = await startFakeAgent([{ type: 'say', text: 'hello' }, { type: 'end' }])
+  it('sends nothing to the agent when no prompt runs', async () => {
+    const session = await startFakeAgent([{ type: 'end' }, { type: 'end' }])
     await session.cancel()
     expect(await session.prompt('one', ignore)).toEqual({ stopReason: 'end_turn' })
     await session.cancel()
+    expect(await session.prompt('two', ignore)).toEqual({ stopReason: 'end_turn' })
+    expect(await logEntries('prompt')).toHaveLength(2)
+    expect(await logEntries('cancel')).toEqual([])
   })
 })
 
@@ -301,6 +323,64 @@ describe('unexpected exit', () => {
     expect(stderr).toMatch(/x \[redacted\] last$/)
   })
 
+  it('stops the processes that the agent leaves behind', async () => {
+    const pidPath = join(dir, 'pid')
+    const session = await start(
+      rawAgent(`handlers['session/prompt'] = () => {
+        const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+          stdio: 'ignore'
+        })
+        child.once('spawn', () => {
+          require('node:fs').writeFileSync(${JSON.stringify(pidPath)}, String(child.pid))
+          process.exit(5)
+        })
+      }`)
+    )
+    expect(await failure(session.prompt('one', ignore))).toMatchObject({ exit: { code: 5 } })
+    const pid = Number(await readFile(pidPath, 'utf8'))
+    await vi.waitFor(() => expect(isRunning(pid)).toBe(false), 5_000)
+  })
+
+  it('rejects the prompt when a process outside the group still holds stdout', async () => {
+    const session = await start(
+      rawAgent(`handlers['session/prompt'] = () => {
+        const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], {
+          detached: true,
+          stdio: ['ignore', 'inherit', 'ignore']
+        })
+        child.once('spawn', () => process.exit(6))
+      }`)
+    )
+    const error = await failure(session.prompt('one', ignore))
+    expect(error).toMatchObject({ message: 'the agent process exited with code 6' })
+  })
+
+  it('stops an agent that closes its stdout', async () => {
+    const session = await start(
+      rawAgent(`
+        setInterval(() => {}, 1000)
+        handlers['session/prompt'] = () => require('node:fs').closeSync(1)
+      `)
+    )
+    const error = await failure(session.prompt('one', ignore))
+    expect(error).toBeInstanceOf(AgentExitedError)
+    expect(error).toMatchObject({ message: expect.stringContaining('the agent closed its stdout') })
+    expect(await session.exited).toMatchObject({ signal: 'SIGTERM' })
+  })
+
+  it('names the reason when a message is over the size limit', async () => {
+    const session = await start(
+      rawAgent(`
+        process.stdout.on('error', () => {})
+        handlers['session/prompt'] = () => process.stdout.write('x'.repeat(34 * 1024 * 1024))
+      `)
+    )
+    const error = await failure(session.prompt('one', ignore))
+    expect(error).toBeInstanceOf(AgentExitedError)
+    expect(error).toMatchObject({ message: expect.stringContaining('byte limit') })
+    expect(logLines).toContainEqual(expect.stringMatching(/connection to agent raw failed: .*byte limit/))
+  })
+
   it('stops an agent that closes its stdin', async () => {
     const session = await start(
       rawAgent(`handlers['session/new'] = ({ id }) => {
@@ -310,7 +390,9 @@ describe('unexpected exit', () => {
         setTimeout(() => send({ id, result: { sessionId: 'raw' } }), 50)
       }`)
     )
-    expect(await failure(session.prompt('one', ignore))).toBeInstanceOf(AgentExitedError)
+    const error = await failure(session.prompt('one', ignore))
+    expect(error).toBeInstanceOf(AgentExitedError)
+    expect(error).toMatchObject({ message: expect.stringContaining('EPIPE') })
   })
 })
 
@@ -360,6 +442,19 @@ describe('startAgentSession', () => {
     expect(error).toMatchObject({ message: expect.stringContaining('[redacted]') })
     expect(String(error)).not.toContain(TOKEN)
   })
+
+  it('keeps header values shorter than 8 characters', async () => {
+    const agent = rawAgent(`handlers['session/new'] = ({ id, params }) => {
+      const message = params.mcpServers[0].headers.map((header) => header.value).join(' ')
+      send({ id, error: { code: -32602, message } })
+    }`)
+    const headers = [
+      { name: 'X-Short', value: 'short-1' },
+      { name: 'X-Long', value: 'longer-1' }
+    ]
+    const error = await failure(start(agent, { headers }))
+    expect(error).toMatchObject({ message: expect.stringMatching(/: \[redacted\] short-1 \[redacted\]$/) })
+  })
 })
 
 describe('close', () => {
@@ -399,5 +494,25 @@ describe('close', () => {
     await session.close()
     expect(await session.exited).toMatchObject({ signal: 'SIGKILL' })
     await vi.waitFor(() => expect(pids.map(isRunning)).toEqual([false, false]))
+  })
+
+  it('leaves no timer that keeps the host process alive', async () => {
+    const host = `
+      import { startAgentSession } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)}
+      const session = await startAgentSession({
+        agent: ${JSON.stringify(rawAgent(''))},
+        cwd: ${JSON.stringify(dir)},
+        mcpServers: [],
+        env: process.env,
+        log: { info() {}, warn() {} }
+      })
+      await session.close()
+      const closedAt = performance.now()
+      process.on('exit', () => console.log(performance.now() - closedAt))
+    `
+    const child = spawn(process.execPath, ['--input-type=module', '-e', host], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const output = await text(child.stdout)
+    expect(output).not.toBe('')
+    expect(Number(output)).toBeLessThan(400)
   })
 })
