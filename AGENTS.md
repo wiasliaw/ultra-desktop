@@ -3,8 +3,13 @@
 * This repo is public. Commits, PR titles and descriptions, branch names, and code comments must not contain task tracker content, ticket IDs, or keywords that link to the task tracker automatically.
 * Do not commit any secret, token, or API key.
 * After you open a PR, move the ticket to In Review and add a comment with the PR link to the ticket.
-* Review level Human Review: do not merge the PR yourself.
-* Review level Agent Review: a separate agent session runs `/engineering:code-review`. The PR can merge only after CI passes. When the repo has no branch protection, the product owner merges. When the review finds a point that needs a human decision, change the review level to Human Review.
+* Agents own this codebase. The product owner does not review code. The product owner judges the result as a user of the app.
+* Every PR gets a review from a separate agent session that did not write the code. That session runs `/engineering:code-review`. Merge the PR yourself when the review has no blocking finding and CI passes at the current head.
+* When the review finds a point that needs a decision: decide, and record the decision and the reason in the PR. Ask the product owner only before an action that you cannot undo.
+* A PR that changes credentials, the artifact sandbox, or a permission check must keep or add a test that fails when the protection breaks.
+* A PR that changes what the user sees must include a screenshot or a recording from the real app.
+* After the merge, add a comment to the ticket that says what the product owner can now do in the app and how to try it. Keep the ticket in In Review. The product owner moves it to Done.
+* No release exists. Do not keep backward compatibility, migration code, or deprecated paths. Redesign or rewrite existing code when the result is simpler.
 * When the ticket is unclear or contradicts itself: add a comment to the ticket that states the problem, and move the ticket back to Todo.
 * When the execution environment cannot do the task: keep the ticket in Todo and add a comment that explains why.
 
