@@ -1,5 +1,5 @@
 import { PanelLeft } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { usePersistentState } from '@/hooks/use-persistent-state'
 import { cn } from '@/lib/utils'
@@ -24,22 +24,23 @@ export function AppShell({
   const hideButton = useRef<HTMLButtonElement>(null)
   const toggled = useRef(false)
 
-  // The button that the user pressed leaves the page, so focus moves to the
-  // button that undoes the action.
+  // The button that the user pressed leaves the page. After a key press,
+  // focus moves to the button that undoes the action. After a mouse click it
+  // stays put: moving it would pop that button's tooltip under the pointer.
   useEffect(() => {
     if (!toggled.current) return
     toggled.current = false
     ;(collapsed ? showButton : hideButton).current?.focus()
   }, [collapsed])
 
-  const toggle = (next: boolean) => {
-    toggled.current = true
+  const toggle = (next: boolean, event: MouseEvent) => {
+    toggled.current = event.detail === 0
     setCollapsed(next)
   }
   return (
     <TooltipProvider>
       <div className="flex h-full">
-        <Sidebar collapsed={collapsed} onCollapse={() => toggle(true)} collapseButtonRef={hideButton}>
+        <Sidebar collapsed={collapsed} onCollapse={(event) => toggle(true, event)} collapseButtonRef={hideButton}>
           {sidebar}
         </Sidebar>
         <main className="flex min-w-[340px] flex-1 flex-col">
@@ -50,7 +51,7 @@ export function AppShell({
             )}
           >
             {collapsed && (
-              <IconButton ref={showButton} label="Show sidebar" onClick={() => toggle(false)}>
+              <IconButton ref={showButton} label="Show sidebar" onClick={(event) => toggle(false, event)}>
                 <PanelLeft />
               </IconButton>
             )}

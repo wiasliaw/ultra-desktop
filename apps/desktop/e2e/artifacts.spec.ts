@@ -56,7 +56,7 @@ async function buildArtifact(window: Page, agent: FakeAgent, artifact: { title: 
 
 const panelOf = (window: Page) => window.getByRole('complementary', { name: 'Artifact' })
 const frameOf = (window: Page) => panelOf(window).frameLocator('iframe')
-const artifactIds = (window: Page) => window.evaluate(async () => (await window.ultra.artifacts.list()).map((entry) => entry.id))
+const artifactIds = (window: Page) => window.evaluate(async () => (await self.ultra.artifacts.list()).map((entry) => entry.id))
 
 test('a form in an artifact writes to the MCP server with the entered values and shows the result', async ({
   electronApp,
@@ -129,7 +129,7 @@ test('the app refuses a tool that the artifact did not declare, and the MCP serv
   const [id] = await artifactIds(window)
 
   // Before the approval, the main process refuses even a declared tool.
-  const early = await window.evaluate((artifactId) => window.ultra.artifacts.callTool(artifactId, 'notes', 'list_notes', {}), id)
+  const early = await window.evaluate((artifactId) => self.ultra.artifacts.callTool(artifactId, 'notes', 'list_notes', {}), id)
   expect(early).toEqual({ ok: false, message: 'You have not approved the tool notes/list_notes for this artifact.' })
   expect(notes.calls).toEqual([])
 
@@ -401,7 +401,7 @@ test('an update that adds a tool asks only for that tool, and other updates keep
   await send(window, 'Make a bad one')
   await expect(window.getByRole('log', { name: 'Conversation' }).getByRole('group', { name: 'artifact_create on Ultra Desktop: Failed' })).toBeVisible()
   await expect(window.getByRole('list', { name: 'Artifacts' }).getByRole('listitem')).toHaveCount(1)
-  const failure = (await agent.log()).findLast((entry) => entry.type === 'callTool')
+  const failure = (await agent.log()).filter((entry) => entry.type === 'callTool').at(-1)
   expect(JSON.stringify(failure)).toContain('has no tool \\"drop_everything\\"')
 })
 
