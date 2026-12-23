@@ -1,4 +1,4 @@
-import type { ConnectorListStore } from '@ultra-desktop/mcp-gateway'
+import { parseServerUrl, type ConnectorListStore } from '@ultra-desktop/mcp-gateway'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -8,7 +8,7 @@ const ConnectorListSchema = z.array(
   z.object({
     id: z.string().regex(/^[a-z0-9-]{1,32}$/),
     name: z.string(),
-    url: z.url({ protocol: /^https?$/ })
+    url: z.string().refine((url) => parseServerUrl(url) !== undefined, 'not an allowed server URL')
   })
 )
 

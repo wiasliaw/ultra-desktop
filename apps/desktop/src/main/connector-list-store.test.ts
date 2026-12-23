@@ -47,7 +47,9 @@ describe('createConnectorListStore', () => {
     ['no list', '{}'],
     ['a missing field', '[{"id":"notes","name":"Notes"}]'],
     ['an id that is not a slug', JSON.stringify([{ ...notes, id: '../notes' }])],
-    ['a URL that is not http or https', JSON.stringify([{ ...notes, url: 'file:///etc/hosts' }])]
+    ['a URL that is not http or https', JSON.stringify([{ ...notes, url: 'file:///etc/hosts' }])],
+    ['an http URL to another computer', JSON.stringify([{ ...notes, url: 'http://notes.example/mcp' }])],
+    ['a password in a URL', JSON.stringify([{ ...notes, url: 'https://user:secret@notes.example/mcp' }])]
   ])('refuses to load a file with %s and leaves the file as it is', async (_, text) => {
     const file = join(await userDataDir(), 'connectors.json')
     await writeFile(file, text)
