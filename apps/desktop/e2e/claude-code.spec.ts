@@ -33,7 +33,7 @@ test('guide screens lead from not installed to ready', async ({ electronApp, cla
 
   await writeFakeClaude(claudeBinDir, { version: samples.version, authStatus: samples.authStatusLoggedIn })
   await checkAgainButton.click()
-  await expect(window.getByRole('heading', { name: 'Ultra Desktop' })).toBeVisible()
+  await expect(window.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
   await expect(heading).toHaveCount(0)
   await expect(copyButton).toHaveCount(0)
   await expect(checkAgainButton).toHaveCount(0)

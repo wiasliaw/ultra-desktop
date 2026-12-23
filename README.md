@@ -1,6 +1,6 @@
 # Ultra Desktop
 
-Ultra Desktop is a macOS desktop app built with Electron, React, TypeScript, and Vite.
+Ultra Desktop is a macOS desktop app built with Electron, React, TypeScript, and Vite. The UI uses Tailwind CSS v4 and shadcn/ui components, which live in `apps/desktop/src/renderer/src/components/ui`.
 
 This repo is public. It has no branch protection at the moment. See [AGENTS.md](AGENTS.md) for the commit and PR rules.
 
@@ -28,8 +28,9 @@ Run `pnpm install` first to install the dependencies. Run each command from the 
 | `pnpm dev` | Start the app |
 | `pnpm build` | Build the app into `apps/desktop/out` |
 | `pnpm test` | Run the unit tests (Vitest) of all workspace packages |
-| `pnpm typecheck` | Type-check each package in `packages/` |
+| `pnpm typecheck` | Type-check the app and each package in `packages/` |
 | `pnpm test:e2e` | Build the app, then run the Electron integration tests with Playwright |
+| `pnpm --filter ultra-desktop screenshots` | Build the app, then write screenshots of the real app to `docs/screenshots/` |
 
 `pnpm install` does not download the Electron binary. `pnpm dev` and `pnpm test:e2e` download it on the first launch.
 
