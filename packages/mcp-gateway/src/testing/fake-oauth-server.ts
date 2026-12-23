@@ -29,6 +29,13 @@ export interface FakeOAuthServer {
 
 export const TOKEN_LIFETIME_SECONDS = 3600
 
+export interface McpRequest {
+  readonly request: IncomingMessage
+  readonly response: ServerResponse
+  readonly body: Readonly<Record<string, unknown>>
+  readonly hasValidToken: boolean
+}
+
 interface PendingCode {
   readonly clientId: string
   readonly redirectUri: string
@@ -36,9 +43,16 @@ interface PendingCode {
   readonly scope: string
 }
 
-export async function startFakeOAuthServer(options: { authorizationEndpoint?: string } = {}): Promise<FakeOAuthServer> {
+export async function startFakeOAuthServer(
+  options: {
+    readonly authorizationEndpoint?: string
+    readonly port?: number
+    readonly handleMcp?: (request: McpRequest) => Promise<void>
+  } = {}
+): Promise<FakeOAuthServer> {
   const clients = new Map<string, readonly string[]>()
   const codes = new Map<string, PendingCode>()
+  const accessTokens = new Map<string, { readonly expiresAt: number }>()
   const refreshTokens = new Map<string, { readonly clientId: string; readonly scope: string }>()
   const received: ReceivedRequest[] = []
   const tokenResponses: TokenResponse[] = []
@@ -48,7 +62,10 @@ export async function startFakeOAuthServer(options: { authorizationEndpoint?: st
       response.writeHead(500).end(String(error))
     })
   })
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once('error', reject)
+    httpServer.listen(options.port ?? 0, '127.0.0.1', resolve)
+  })
   const issuer = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`
   const mcpUrl = `${issuer}/mcp`
 
@@ -74,9 +91,15 @@ export async function startFakeOAuthServer(options: { authorizationEndpoint?: st
       expires_in: TOKEN_LIFETIME_SECONDS,
       scope
     }
+    accessTokens.set(tokens.access_token, { expiresAt: Date.now() + TOKEN_LIFETIME_SECONDS * 1000 })
     refreshTokens.set(tokens.refresh_token, { clientId, scope })
     tokenResponses.push(tokens)
     return tokens
+  }
+
+  function hasValidToken(request: IncomingMessage): boolean {
+    const [, token = ''] = /^Bearer (.+)$/.exec(request.headers.authorization ?? '') ?? []
+    return Date.now() < (accessTokens.get(token)?.expiresAt ?? 0)
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -86,7 +109,9 @@ export async function startFakeOAuthServer(options: { authorizationEndpoint?: st
     received.push({ method: request.method ?? 'GET', path: url.pathname, query, body })
     const route = `${request.method} ${url.pathname}`
 
-    if (route === 'GET /.well-known/oauth-protected-resource/mcp') {
+    if (url.pathname === '/mcp' && options.handleMcp) {
+      await options.handleMcp({ request, response, body, hasValidToken: hasValidToken(request) })
+    } else if (route === 'GET /.well-known/oauth-protected-resource/mcp') {
       json(response, 200, { resource: mcpUrl, authorization_servers: [issuer], scopes_supported: ['read', 'write'] })
     } else if (route === 'GET /.well-known/oauth-authorization-server') {
       json(response, 200, {
