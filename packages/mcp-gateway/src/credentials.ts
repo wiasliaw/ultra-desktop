@@ -1,4 +1,6 @@
 import {
+  OAuthError,
+  OAuthErrorCode,
   refreshAuthorization,
   type AuthorizationServerMetadata,
   type OAuthTokens,
@@ -27,6 +29,17 @@ export interface CredentialStore {
 
 const EXPIRY_MARGIN_MS = 60_000
 const REFRESH_TIMEOUT_MS = 30_000
+const TEMPORARY_OAUTH_ERRORS = new Set<string>([
+  OAuthErrorCode.ServerError,
+  OAuthErrorCode.TemporarilyUnavailable,
+  OAuthErrorCode.TooManyRequests
+])
+
+class NoRefreshToken extends GatewayFailure {
+  constructor() {
+    super('no refresh token is stored')
+  }
+}
 
 export function createCredentialStore(
   secretStore: SecretStore,
@@ -72,7 +85,7 @@ export function isExpired(credentials: Credentials, now: number): boolean {
 
 export async function refreshCredentials(credentials: Credentials, now: () => number): Promise<Credentials> {
   const refreshToken = credentials.tokens.refresh_token
-  if (!refreshToken) throw new Error('no refresh token')
+  if (!refreshToken) throw new NoRefreshToken()
   const tokens = await refreshAuthorization(credentials.authorizationServerUrl, {
     metadata: credentials.authorizationServerMetadata,
     clientInformation: credentials.client,
@@ -85,6 +98,11 @@ export async function refreshCredentials(credentials: Credentials, now: () => nu
     tokens: { ...tokens, issuer: credentials.tokens.issuer },
     expiresAt: expiresAt(tokens, now())
   }
+}
+
+export function isRefreshRejected(error: unknown): boolean {
+  if (error instanceof NoRefreshToken) return true
+  return error instanceof OAuthError && !TEMPORARY_OAUTH_ERRORS.has(error.code)
 }
 
 export function withoutSecrets(text: string, { client, tokens }: Credentials): string {

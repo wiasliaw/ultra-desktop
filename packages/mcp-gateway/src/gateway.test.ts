@@ -1,8 +1,7 @@
-import { createServer, type RequestListener } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { sha256Base64Url, TOKEN_LIFETIME_SECONDS, type FakeMcpServer, type FakeOAuthServer } from './testing/index.ts'
 import { addConnector, createFixture } from './testing/gateway-fixture.ts'
+import { acceptsConnections, listen } from './testing/listen.ts'
 
 const TOKEN_LIFETIME_MS = TOKEN_LIFETIME_SECONDS * 1000
 
@@ -214,6 +213,23 @@ describe('add', () => {
       await expectUnchanged()
     })
 
+    it('when the signal cancels while the authorization server does not answer', async () => {
+      const { gateway, expectUnchanged } = await setup()
+      const onDiscovery = vi.fn()
+      const url = await listen((request, response) => {
+        if (request.url === '/mcp') response.writeHead(401).end()
+        else onDiscovery()
+      })
+      const cancel = new AbortController()
+
+      const adding = gateway.add(url, { signal: cancel.signal })
+      await vi.waitFor(() => expect(onDiscovery).toHaveBeenCalled())
+      cancel.abort()
+
+      expect(await adding).toMatchObject({ ok: false, error: 'cancelled' })
+      await expectUnchanged()
+    })
+
     it('when the signal cancels a sign-in that waits for the browser', async () => {
       const { gateway, startServer, openBrowser, expectUnchanged } = await setup()
       const server = await startServer('Notes')
@@ -280,6 +296,39 @@ describe('add', () => {
       })
       await expectUnchanged()
     })
+  })
+
+  it('sends no token request for a callback with a wrong or missing state', async () => {
+    const { gateway, startServer, openBrowser } = createFixture()
+    const server = await startServer('Notes')
+    openBrowser.mockImplementation(async () => {})
+    const cancel = new AbortController()
+    const adding = gateway.add(server.mcpUrl, { signal: cancel.signal })
+    await vi.waitFor(() => expect(openBrowser).toHaveBeenCalledTimes(1))
+    const redirectUrl = redirectUrlOf(openBrowser.mock.calls[0]![0])
+
+    for (const query of ['?code=other', '?code=other&state=wrong']) {
+      expect((await fetch(`${redirectUrl}${query}`)).status).toBe(400)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    cancel.abort()
+
+    expect(await adding).toMatchObject({ ok: false, error: 'cancelled' })
+    expect(tokenRequests(server)).toEqual([])
+  })
+
+  it.each([
+    ['a finished sign-in', false],
+    ['a cancelled sign-in', true]
+  ])('closes the loopback receiver after %s', async (_, cancelled) => {
+    const { gateway, startServer, openBrowser } = createFixture()
+    const server = await startServer('Notes')
+    const cancel = new AbortController()
+    if (cancelled) openBrowser.mockImplementation(async () => cancel.abort())
+
+    expect(await gateway.add(server.mcpUrl, { signal: cancel.signal })).toMatchObject({ ok: !cancelled })
+
+    expect(await acceptsConnections(redirectUrlOf(openBrowser.mock.calls[0]![0]))).toBe(false)
   })
 
   it('reads the resource metadata from the URL that the server names in its 401 answer', async () => {
@@ -389,6 +438,66 @@ describe('a request that the server answers with 401', () => {
     expect(await gateway.list()).toMatchObject([{ state: 'connected' }])
   })
 
+  it('keeps its state when the refresh fails because of the network, and works again without a new sign-in', async () => {
+    const { gateway, id, clock, openBrowser } = await setup()
+    clock.now += TOKEN_LIFETIME_MS
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('fetch failed'))
+    onTestFinished(() => vi.mocked(fetch).mockRestore())
+
+    expect(await gateway.listTools(id)).toMatchObject({ ok: false, error: { kind: 'upstream_failed' } })
+    expect(await gateway.list()).toMatchObject([{ state: 'connected' }])
+
+    expect(await gateway.listTools(id)).toMatchObject({ ok: true })
+    expect(openBrowser).toHaveBeenCalledTimes(1)
+  })
+
+  it('needs a new sign-in when the token expired and no refresh token is stored', async () => {
+    const { gateway, id, clock, secrets } = await setup()
+    for (const [key, value] of secrets) {
+      const { tokens, ...rest } = JSON.parse(value)
+      secrets.set(key, JSON.stringify({ ...rest, tokens: { ...tokens, refresh_token: undefined } }))
+    }
+    clock.now += TOKEN_LIFETIME_MS
+
+    expect(await gateway.listTools(id)).toMatchObject({ ok: false, error: { kind: 'needs_reauth' } })
+    expect(await gateway.list()).toMatchObject([{ state: 'needs_reauth' }])
+  })
+
+  describe('from a server without authorization', () => {
+    async function rejectOnce() {
+      const fixture = createFixture()
+      const server = await fixture.startServer('Notes', { requireAuth: false })
+      const id = await addConnector(fixture.gateway, server)
+      server.failNextMcpRequests(1)
+      expect(await fixture.gateway.listTools(id)).toMatchObject({ ok: false, error: { kind: 'needs_reauth' } })
+      expect(await fixture.gateway.list()).toMatchObject([{ state: 'needs_reauth' }])
+      return { ...fixture, server, id }
+    }
+
+    it('sets the state back to connected with the next successful call', async () => {
+      const { gateway, id, openBrowser } = await rejectOnce()
+
+      expect(await gateway.callTool(id, 'list_notes', {})).toMatchObject({ ok: true })
+
+      expect(await gateway.list()).toMatchObject([{ state: 'connected' }])
+      expect(openBrowser).not.toHaveBeenCalled()
+    })
+
+    it('sets the state back to connected with reconnect when the server offers no sign-in', async () => {
+      const { gateway, id, openBrowser } = await rejectOnce()
+      const realFetch = globalThis.fetch
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+        String(input).includes('/.well-known/') ? new Response(null, { status: 404 }) : realFetch(input, init)
+      )
+      onTestFinished(() => vi.mocked(fetch).mockRestore())
+
+      expect(await gateway.reconnect(id)).toEqual({ ok: true })
+
+      expect(await gateway.list()).toMatchObject([{ state: 'connected' }])
+      expect(openBrowser).not.toHaveBeenCalled()
+    })
+  })
+
   it('signs in on reconnect when a server that needed no authorization starts to ask for it', async () => {
     const { gateway, startServer } = createFixture()
     const server = await startServer('Notes', { requireAuth: false })
@@ -400,6 +509,20 @@ describe('a request that the server answers with 401', () => {
 
     expect(server.tokenResponses).toHaveLength(1)
     expect(await gateway.list()).toMatchObject([{ state: 'connected' }])
+  })
+
+  it('signs in on reconnect when the server asks for it only on some calls', async () => {
+    const { gateway, startServer } = createFixture()
+    const server = await startServer('Notes', { requireAuth: false })
+    const id = await addConnector(gateway, server)
+    await gateway.listTools(id)
+    server.failNextMcpRequests(1)
+    expect(await gateway.callTool(id, 'create_note', {})).toMatchObject({ ok: false, error: { kind: 'needs_reauth' } })
+    expect(await gateway.listTools(id)).toMatchObject({ ok: true })
+
+    expect(await gateway.reconnect(id)).toEqual({ ok: true })
+
+    expect(server.tokenResponses).toHaveLength(1)
   })
 })
 
@@ -572,6 +695,35 @@ describe('the connector list', () => {
     expect(await gateway.listTools(notes)).toMatchObject({ ok: false, error: { kind: 'unknown_connector' } })
   })
 
+  it('keeps a usable connector when remove cannot save the list', async () => {
+    const { gateway, startServer, connectorStore, secrets, disk } = createFixture()
+    const id = await addConnector(gateway, await startServer('Notes'))
+    const before = { secrets: new Map(secrets), disk: disk.connectors }
+    vi.spyOn(connectorStore, 'save').mockRejectedValueOnce(new Error('disk full'))
+
+    await expect(gateway.remove(id)).rejects.toThrow('disk full')
+
+    expect({ secrets, disk: disk.connectors }).toEqual(before)
+    expect(await gateway.list()).toMatchObject([{ id, state: 'connected' }])
+    expect(await gateway.listTools(id)).toMatchObject({ ok: true })
+
+    await gateway.remove(id)
+    expect(await gateway.list()).toEqual([])
+    expect(secrets.size).toBe(0)
+  })
+
+  it('keeps a usable connector when remove cannot delete the credentials', async () => {
+    const { gateway, startServer, secretStore, disk } = createFixture()
+    const id = await addConnector(gateway, await startServer('Notes'))
+    const before = disk.connectors
+    vi.spyOn(secretStore, 'delete').mockRejectedValueOnce(new Error('locked'))
+
+    await expect(gateway.remove(id)).rejects.toThrow('credentials could not be deleted')
+
+    expect(disk.connectors).toBe(before)
+    expect(await gateway.listTools(id)).toMatchObject({ ok: true })
+  })
+
   it('does not send stored credentials to another URL', async () => {
     const { gateway, startServer, createGateway, disk } = createFixture()
     const server = await startServer('Notes')
@@ -613,6 +765,56 @@ describe('the connector list', () => {
 })
 
 describe('tokens', () => {
+  it.each([
+    ['json', 'needs_reauth', 'needs_reauth'],
+    ['text', 'upstream_failed', 'connected']
+  ] as const)('do not leak when the token endpoint quotes them in a %s error', async (format, kind, state) => {
+    const { gateway, startServer, clock, outputs } = createFixture()
+    const server = await startServer('Notes')
+    const id = await addConnector(gateway, server)
+    server.rejectRefresh = true
+    server.tokenErrorFormat = format
+    clock.now += TOKEN_LIFETIME_MS
+
+    expect(await gateway.listTools(id)).toMatchObject({ ok: false, error: { kind } })
+
+    expect(await gateway.list()).toMatchObject([{ state }])
+    expect(outputs.join('\n')).toContain('token refresh failed (OAuth error')
+  })
+
+  it('do not leak when the server quotes them in a failed answer', async () => {
+    const { gateway, startServer } = createFixture()
+    const server = await startServer('Notes')
+    const id = await addConnector(gateway, server)
+    server.echoTokenInNextMcpRequest()
+
+    expect(await gateway.listTools(id)).toEqual({
+      ok: false,
+      error: { kind: 'upstream_failed', message: '"Notes" did not complete the request: HTTP 500' }
+    })
+  })
+
+  it('do not leak when the secret store quotes them in an error', async () => {
+    const { gateway, startServer, secrets, secretStore, outputs } = createFixture()
+    const server = await startServer('Notes')
+    vi.spyOn(secretStore, 'set').mockImplementationOnce(async (_, value) => {
+      throw new Error(`cannot write ${value}`)
+    })
+
+    expect(await gateway.add(server.mcpUrl)).toMatchObject({
+      ok: false,
+      error: 'failed',
+      message: expect.stringMatching(/cannot write .*\[redacted\]/)
+    })
+
+    const id = await addConnector(gateway, server)
+    const stored = [...secrets.values()].join('')
+    expect(stored).toContain(server.clientSecrets.at(-1))
+    vi.spyOn(secretStore, 'get').mockRejectedValueOnce(new Error(`cannot read ${stored}`))
+    await gateway.listTools(id)
+    expect(outputs.join('\n')).toContain('could not read the stored credentials (Error)')
+  })
+
   it('appear in no returned value and no log line across the life of a connector', async () => {
     const { gateway, startServer, clock, issuedSecrets, leakedSecrets, outputs, record } = createFixture()
     const server: FakeMcpServer = await startServer('Notes')
@@ -655,12 +857,6 @@ function startSilentServer(onRequest: () => void): Promise<string> {
   return listen(() => onRequest())
 }
 
-async function listen(handler: RequestListener): Promise<string> {
-  const server = createServer(handler)
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  onTestFinished(() => {
-    server.close()
-    server.closeAllConnections()
-  })
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`
+function redirectUrlOf(authorizationUrl: string): string {
+  return new URL(authorizationUrl).searchParams.get('redirect_uri')!
 }

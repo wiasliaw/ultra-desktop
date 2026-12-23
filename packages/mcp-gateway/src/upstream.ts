@@ -1,6 +1,7 @@
 import { ProtocolError, SdkHttpError, type Client, type FetchLike, type Tool } from '@modelcontextprotocol/client'
 import {
   isExpired,
+  isRefreshRejected,
   refreshCredentials,
   withoutSecrets,
   type Credentials,
@@ -15,9 +16,10 @@ const TOOL_CALL_TIMEOUT_MS = 5 * 60_000
 
 export interface Upstream {
   readonly needsReauth: boolean
+  readonly wasRejected: boolean
   listTools(): Promise<GatewayResult<readonly ToolInfo[]>>
   callTool(tool: string, args: Readonly<Record<string, unknown>>): Promise<GatewayResult<ToolResult>>
-  replaceCredentials(credentials: Credentials, signal: AbortSignal): Promise<void>
+  resume(credentials: Credentials | undefined, signal: AbortSignal): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -45,6 +47,7 @@ export function createUpstream(options: {
   const exclusive = createQueue()
   let session: Promise<Client> | undefined
   let needsReauth = false
+  let wasRejected = false
   let disposed = false
 
   function setNeedsReauth(value: boolean): void {
@@ -70,7 +73,8 @@ export function createUpstream(options: {
         return refreshed.tokens.access_token
       } catch (error) {
         log.warn(`${id}: token refresh failed (${describe(error)})`)
-        throw new ReauthorizationNeeded()
+        if (isRefreshRejected(error)) throw new ReauthorizationNeeded()
+        throw new GatewayFailure(`the access token could not be refreshed (${describe(error)})`)
       }
     })
   }
@@ -78,10 +82,7 @@ export function createUpstream(options: {
   const authorizedFetch: FetchLike = async (input, init) => {
     const token = await accessToken()
     const first = await fetch(input, withBearer(init, token))
-    if (first.status !== 401) {
-      if (first.ok && token !== undefined) setNeedsReauth(false)
-      return first
-    }
+    if (first.status !== 401) return first
     await first.body?.cancel()
     const second = await fetch(input, withBearer(init, await accessToken({ token })))
     if (second.status === 401) {
@@ -94,10 +95,12 @@ export function createUpstream(options: {
   async function withSession<T>(operation: (client: Client) => Promise<T>, mayRetry = true): Promise<T> {
     const reused = session !== undefined
     const current = (session ??= openSession(url, authorizedFetch))
+    let client: Client | undefined
     try {
-      return await operation(await current)
+      client = await current
+      return await operation(client)
     } catch (error) {
-      if (error instanceof ProtocolError) throw error
+      if (client && error instanceof ProtocolError) throw error
       if (session === current) session = undefined
       if (reused && mayRetry && isSessionRejected(error)) return withSession(operation, false)
       throw error
@@ -106,10 +109,13 @@ export function createUpstream(options: {
 
   async function request<T>(operation: (client: Client) => Promise<T>): Promise<GatewayResult<T>> {
     try {
-      return { ok: true, value: await withSession(operation) }
+      const value = await withSession(operation)
+      setNeedsReauth(false)
+      return { ok: true, value }
     } catch (error) {
       if (disposed) return failure('unknown_connector', `The connector "${name}" was removed.`)
       if (error instanceof ReauthorizationNeeded) {
+        wasRejected = true
         setNeedsReauth(true)
         return failure('needs_reauth', `"${name}" needs a new sign-in.`)
       }
@@ -129,6 +135,10 @@ export function createUpstream(options: {
       return needsReauth
     },
 
+    get wasRejected() {
+      return wasRejected
+    },
+
     listTools() {
       return request(async (client) => {
         // A cached listing would make callTool check results against it and reject some of them.
@@ -141,13 +151,14 @@ export function createUpstream(options: {
       return request((client) => client.callTool({ name: tool, arguments: { ...args } }, { timeout: TOOL_CALL_TIMEOUT_MS }))
     },
 
-    replaceCredentials(next, signal) {
+    resume(next, signal) {
       return exclusive(async () => {
         if (disposed) throw new Disposed()
         signal.throwIfAborted()
-        await credentials.save(next)
+        if (next) await credentials.save(next)
         session = undefined
         needsReauth = false
+        wasRejected = false
       })
     },
 

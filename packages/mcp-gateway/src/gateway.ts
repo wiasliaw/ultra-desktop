@@ -131,12 +131,12 @@ export function createMcpGateway(options: {
     try {
       const { credentials } = await connectToServer({
         serverUrl: url,
-        forceAuthorization: upstream.needsReauth,
+        forceAuthorization: upstream.wasRejected,
         openBrowser,
         now,
         signal
       })
-      if (credentials) await upstream.replaceCredentials(credentials, signal)
+      await upstream.resume(credentials, signal)
       log.info(`${id}: authorization complete`)
       return { ok: true }
     } catch (error) {
@@ -201,8 +201,14 @@ export function createMcpGateway(options: {
       await entry.reconnecting?.result
       await exclusive(async () => {
         if (!entries.includes(entry)) return
-        await entry.upstream.dispose()
+        const before = entries
         await saveEntries(entries.filter((other) => other !== entry))
+        try {
+          await entry.upstream.dispose()
+        } catch (error) {
+          await saveEntries(before)
+          throw new GatewayFailure(`the credentials could not be deleted (${describe(error)})`)
+        }
         log.info(`${id}: connector removed; stored credentials deleted`)
       })
       announce()

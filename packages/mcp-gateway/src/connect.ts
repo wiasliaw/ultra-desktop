@@ -1,4 +1,10 @@
-import { extractWWWAuthenticateParams, SdkHttpError, type FetchLike, type Implementation } from '@modelcontextprotocol/client'
+import {
+  discoverOAuthServerInfo,
+  extractWWWAuthenticateParams,
+  SdkHttpError,
+  type FetchLike,
+  type Implementation
+} from '@modelcontextprotocol/client'
 import { authorize, type AuthorizationChallenge } from './authorize.ts'
 import type { Credentials } from './credentials.ts'
 import { describe, GatewayFailure } from './errors.ts'
@@ -32,14 +38,11 @@ export async function connectToServer(options: {
   readonly signal: AbortSignal
 }): Promise<Connection> {
   const { serverUrl, forceAuthorization, signal } = options
-  let challenge: AuthorizationChallenge = {}
-  try {
-    const serverInfo = await identifyServer(serverUrl, anonymousFetch, signal)
-    if (!forceAuthorization) return { serverInfo, credentials: undefined }
-  } catch (error) {
-    if (!(error instanceof AuthorizationRequired)) throw new Unreachable(serverUrl, error)
-    challenge = error.challenge
+  const anonymous = await identifyAnonymously(serverUrl, signal)
+  if (!anonymous.challenge && !(forceAuthorization && (await offersSignIn(serverUrl, signal)))) {
+    return { serverInfo: anonymous.serverInfo, credentials: undefined }
   }
+  const { challenge = {} } = anonymous
   const credentials = await authorize({ ...options, challenge })
   const bearerFetch: FetchLike = (url, init) => fetch(url, withBearer(init, credentials.tokens.access_token))
   try {
@@ -50,6 +53,24 @@ export async function connectToServer(options: {
     }
     throw new Unreachable(serverUrl, error)
   }
+}
+
+async function identifyAnonymously(
+  serverUrl: string,
+  signal: AbortSignal
+): Promise<{ readonly serverInfo?: Implementation; readonly challenge?: AuthorizationChallenge }> {
+  try {
+    return { serverInfo: await identifyServer(serverUrl, anonymousFetch, signal) }
+  } catch (error) {
+    if (error instanceof AuthorizationRequired) return { challenge: error.challenge }
+    throw new Unreachable(serverUrl, error)
+  }
+}
+
+async function offersSignIn(serverUrl: string, signal: AbortSignal): Promise<boolean> {
+  const fetchFn: FetchLike = (url, init) => fetch(url, { ...init, signal })
+  const info = await discoverOAuthServerInfo(serverUrl, { fetchFn })
+  return info.resourceMetadata !== undefined || info.authorizationServerMetadata !== undefined
 }
 
 const anonymousFetch: FetchLike = async (url, init) => {

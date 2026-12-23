@@ -1,10 +1,11 @@
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node'
 import { Server } from '@modelcontextprotocol/server'
 import { randomUUID } from 'node:crypto'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import type { Credentials } from './credentials.ts'
 import { createFixture } from './testing/gateway-fixture.ts'
+import { listen } from './testing/listen.ts'
+import { createUpstream } from './upstream.ts'
 
 const TOOL_RESULT = {
   content: [{ type: 'text' as const, text: 'done' }],
@@ -15,6 +16,7 @@ const TOOL_RESULT = {
 async function startServerWithSessions() {
   const sessions = new Map<string, NodeStreamableHTTPServerTransport>()
   const requests: string[] = []
+  const nextAnswer: { initializeError?: string } = {}
   let toolCalls = 0
 
   async function openTransport() {
@@ -42,26 +44,23 @@ async function startServerWithSessions() {
     return transport
   }
 
-  const httpServer = createServer((request, response) => {
+  const url = await listen((request, response) => {
     void (async () => {
       const sessionId = request.headers['mcp-session-id']
       requests.push(`${request.method} ${sessionId === undefined ? 'new' : 'session'}`)
+      if (nextAnswer.initializeError) {
+        const { id } = (await new Response(ReadableStream.from(request)).json()) as { id: number }
+        const error = { code: -32603, message: nextAnswer.initializeError }
+        nextAnswer.initializeError = undefined
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, error }))
+        return
+      }
       const transport = sessionId === undefined ? await openTransport() : sessions.get(String(sessionId))
       if (transport) await transport.handleRequest(request, response)
       else response.writeHead(404).end()
     })()
   })
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
-  onTestFinished(() => {
-    httpServer.close()
-    httpServer.closeAllConnections()
-  })
-  return {
-    url: `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}/mcp`,
-    sessions,
-    requests,
-    toolCalls: () => toolCalls
-  }
+  return { url, sessions, requests, nextAnswer, toolCalls: () => toolCalls }
 }
 
 it('reuses one session, opens no idle stream, and opens a new session when the server forgets it', async () => {
@@ -87,4 +86,64 @@ it('returns the tool result unchanged, also when it does not match the output sc
   await gateway.listTools('sessions')
 
   expect(await gateway.callTool('sessions', 'count', {})).toEqual({ ok: true, value: TOOL_RESULT })
+})
+
+it('opens a new session after the server answered initialize with a JSON-RPC error', async () => {
+  const { gateway } = createFixture()
+  const server = await startServerWithSessions()
+  await gateway.add(server.url)
+  server.nextAnswer.initializeError = 'Server is starting, try again'
+
+  expect(await gateway.listTools('sessions')).toMatchObject({
+    ok: false,
+    error: { kind: 'upstream_failed', message: expect.stringContaining('Server is starting') }
+  })
+
+  expect(await gateway.listTools('sessions')).toMatchObject({ ok: true })
+  expect(await gateway.callTool('sessions', 'count', {})).toMatchObject({ ok: true })
+})
+
+describe('after dispose', () => {
+  async function disposedUpstream() {
+    const { log } = createFixture()
+    const { url, requests } = await startServerWithSessions()
+    const saved: Credentials[] = []
+    const upstream = createUpstream({
+      connector: { id: 'sessions', name: 'Sessions', url },
+      credentials: {
+        load: async () => undefined,
+        save: async (credentials) => {
+          saved.push(credentials)
+        },
+        clear: async () => {}
+      },
+      now: Date.now,
+      log,
+      onStateChange: () => {}
+    })
+    await upstream.dispose()
+    return { upstream, url, requests, saved }
+  }
+
+  it('sends no request', async () => {
+    const { upstream, requests } = await disposedUpstream()
+
+    expect(await upstream.callTool('count', {})).toMatchObject({ ok: false, error: { kind: 'unknown_connector' } })
+
+    expect(requests).toEqual([])
+  })
+
+  it('stores no credentials of a sign-in that ends later', async () => {
+    const { upstream, url, saved } = await disposedUpstream()
+    const credentials: Credentials = {
+      serverUrl: url,
+      client: { client_id: 'client' },
+      tokens: { access_token: 'late', token_type: 'Bearer' },
+      authorizationServerUrl: url
+    }
+
+    await expect(upstream.resume(credentials, new AbortController().signal)).rejects.toThrow('removed')
+
+    expect(saved).toEqual([])
+  })
 })
