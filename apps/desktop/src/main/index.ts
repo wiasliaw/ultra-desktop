@@ -1,23 +1,26 @@
-import { AGENT_RUNNER_PACKAGE_NAME } from '@ultra-desktop/agent-runner'
-import { createMcpGateway, GATEWAY_PACKAGE_NAME } from '@ultra-desktop/mcp-gateway'
-import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, safeStorage, shell } from 'electron'
+import { createMcpGateway } from '@ultra-desktop/mcp-gateway'
+import { app, BrowserWindow, nativeTheme, safeStorage, shell } from 'electron'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { IpcChannel } from '../shared/ultra-api'
-import { checkClaudeStatus } from './claude-code'
+import { resolveAgentDefinition } from './agent-definition'
+import { AGENT_INSTRUCTIONS } from './agent-instructions'
+import { createChatService } from './chat-service'
+import { claudeSearchPath } from './claude-code'
 import { createConnectorListStore } from './connector-list-store'
+import { broadcast, registerIpc } from './ipc'
 import { createSafeStorageSecretStore } from './safe-storage-secret-store'
 import { userDataOverride } from './user-data'
-
-console.log(`Loaded ${GATEWAY_PACKAGE_NAME} and ${AGENT_RUNNER_PACKAGE_NAME}`)
 
 const userDataDir = userDataOverride(process.env)
 if (userDataDir) {
   app.setPath('userData', userDataDir)
 }
 
-ipcMain.handle(IpcChannel.checkClaudeStatus, () => checkClaudeStatus(process.env))
-ipcMain.handle(IpcChannel.copyText, (_event, text: string) => clipboard.writeText(text))
+const log = {
+  info: (message: string) => console.log(message),
+  warn: (message: string) => console.warn(message)
+}
 
 function createMainWindow(): void {
   const window = new BrowserWindow({
@@ -32,20 +35,40 @@ function createMainWindow(): void {
     webPreferences: { preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)) }
   })
   const devServerUrl = process.env.ELECTRON_RENDERER_URL
-  if (devServerUrl) {
-    void window.loadURL(devServerUrl)
-  } else {
-    void window.loadFile(fileURLToPath(new URL('../renderer/index.html', import.meta.url)))
-  }
+  const appUrl = devServerUrl ?? pathToFileURL(fileURLToPath(new URL('../renderer/index.html', import.meta.url))).href
+  void window.loadURL(appUrl)
 }
 
 void app.whenReady().then(() => {
-  createMainWindow()
-  createMcpGateway({
-    secretStore: createSafeStorageSecretStore(join(app.getPath('userData'), 'secrets'), safeStorage),
-    connectorStore: createConnectorListStore(join(app.getPath('userData'), 'connectors.json')),
+  const userData = app.getPath('userData')
+  const gateway = createMcpGateway({
+    secretStore: createSafeStorageSecretStore(join(userData, 'secrets'), safeStorage),
+    connectorStore: createConnectorListStore(join(userData, 'connectors.json')),
     reservedIds: ['ultra'],
     openBrowser: (url) => shell.openExternal(url),
-    log: console
+    log
+  })
+  const agentEnv = { ...process.env, PATH: claudeSearchPath(process.env) }
+  const chat = createChatService({
+    gateway,
+    hostTools: [],
+    resolveAgent: () => resolveAgentDefinition(agentEnv, AGENT_INSTRUCTIONS),
+    workspaceDir: join(userData, 'agent-workspace'),
+    env: agentEnv,
+    log,
+    emit: (event) => broadcast(IpcChannel.chatEvent, event)
+  })
+  registerIpc({ gateway, chat, env: process.env })
+  createMainWindow()
+
+  // The agent is a child process tree. It must not outlive the app.
+  let agentStopped = false
+  app.on('before-quit', (event) => {
+    if (agentStopped) return
+    event.preventDefault()
+    void chat.reset().finally(() => {
+      agentStopped = true
+      app.quit()
+    })
   })
 })

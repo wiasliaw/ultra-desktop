@@ -1,5 +1,4 @@
-import { samples, writeFakeClaude } from '../fixtures/fake-claude'
-import { expect, test } from './fixtures'
+import { expect, readyClaude, test } from './fixtures'
 
 test('sidebar collapses and expands, and the choice survives a reload', async ({ electronApp }) => {
   const window = await electronApp.firstWindow()
@@ -22,11 +21,13 @@ test('sidebar collapses and expands, and the choice survives a reload', async ({
   await expect(window.getByRole('button', { name: 'Hide sidebar' })).toBeFocused()
 })
 
-test('the chat column reaches the right window edge while no artifact is open', async ({ electronApp, claudeBinDir }) => {
-  await writeFakeClaude(claudeBinDir, { version: samples.version, authStatus: samples.authStatusLoggedIn })
-  const window = await electronApp.firstWindow()
-  await expect(window.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
-  const main = await window.getByRole('main').boundingBox()
-  const viewportWidth = await window.evaluate(() => document.documentElement.clientWidth)
-  expect(main!.x + main!.width).toBe(viewportWidth)
+test.describe('with the AI account ready', () => {
+  test.use({ claude: readyClaude })
+
+  test('the chat column reaches the right window edge while no artifact is open', async ({ window }) => {
+    await expect(window.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
+    const main = await window.getByRole('main').boundingBox()
+    const viewportWidth = await window.evaluate(() => document.documentElement.clientWidth)
+    expect(main!.x + main!.width).toBe(viewportWidth)
+  })
 })
