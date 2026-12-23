@@ -86,6 +86,8 @@ async function callTool(session: Session, step: Extract<TurnStep, { type: 'callT
   const client = new Client({ name: 'fake-agent', version: '0.0.0' })
   await client.connect(transportFor(server))
   try {
+    // A real agent reads the tool list of a server before it calls a tool.
+    await client.listTools()
     return await client.callTool({ name: step.tool, arguments: step.arguments })
   } finally {
     await client.close()
@@ -190,6 +192,7 @@ agent({ name: 'fake-agent' })
     return { stopReason: activeTurn.signal.aborted ? 'cancelled' : 'end_turn' }
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
+    appendFakeAgentLog(logPath, { type: 'cancel', sessionId: params.sessionId })
     sessions.get(params.sessionId)?.activeTurn?.abort()
   })
   .connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)))

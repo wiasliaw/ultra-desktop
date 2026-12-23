@@ -169,6 +169,7 @@ it('plays each turn of the script and logs prompts, tool results and permission 
       },
       { type: 'prompt', sessionId, prompt: [{ type: 'text', text: 'second' }] },
       { type: 'prompt', sessionId, prompt: [{ type: 'text', text: 'third' }] },
+      { type: 'cancel', sessionId },
       {
         type: 'requestPermission',
         sessionId,

@@ -12,6 +12,7 @@ export type FakeAgentLogEntry =
       meta?: Record<string, unknown> | null
     }
   | { type: 'prompt'; sessionId: string; prompt: ContentBlock[] }
+  | { type: 'cancel'; sessionId: string }
   | ({ type: 'callTool'; sessionId: string; server: string; tool: string; arguments?: Record<string, unknown> } & (
       | { result: unknown }
       | { error: string }
