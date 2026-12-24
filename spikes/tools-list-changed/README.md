@@ -26,13 +26,13 @@ A run takes about two minutes. To run one scenario, add its name, for example `n
 It repeats these steps for each scenario:
 
 1. It makes an empty `HOME` in a new folder under the system temp folder. The adapter and Claude Code get only `PATH`, `TMPDIR`, `LANG`, `HOME`, `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_EXECUTABLE`. The script stops when `claude auth status` reports a login under that `HOME`.
-2. It starts an MCP server named `local` with one tool, `notes__add`, on a free port of `127.0.0.1`. A proxy on a second free port logs each request and each answer.
+2. It starts an MCP server named `local` with an empty tool list on a free port of `127.0.0.1`. A proxy on a second free port logs each request and each answer.
 3. It starts the adapter with the session options of the app and opens a session with that server.
 4. It waits 10 seconds after each of these steps and counts the `tools/list` requests:
    - no change
-   - a second tool, without a notification
+   - a new tool, `notes__add`, without a notification
    - `notifications/tools/list_changed`
-   - the removal of the first tool, with a notification
+   - `tasks__list` in the place of `notes__add`, with a notification
 5. It stops the adapter and both listeners.
 
 | Scenario | MCP server |
@@ -47,13 +47,13 @@ The script writes only in the new temp folder, and it deletes nothing. It prints
 
 ## `past-session-new.mjs`
 
-This second script goes past `session/new`. **No agent runs it without the agreement of the product owner**, because the rule about real models in [AGENTS.md](../../AGENTS.md) stops at `session/new`. It refuses to start without a flag:
+This second script goes past `session/new`. The rule about real models in [AGENTS.md](../../AGENTS.md) stops at `session/new`, so **no agent runs this script without the agreement of the product owner**. The owner agreed to its three steps on 2026-12-24. The script refuses to start without a flag:
 
 ```sh
 node past-session-new.mjs --past-session-new
 ```
 
-It also sends no prompt, and it uses the same empty `HOME`. It sends:
+It sends no prompt and uses the same kind of empty `HOME`. It takes about 30 seconds. The three steps:
 
 1. ACP `session/resume` of the live session, with one more MCP server in the list.
 2. The Agent SDK control requests `mcp_status` and `list_permission_rules`, on a query that never gets a user message.

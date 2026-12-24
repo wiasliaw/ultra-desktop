@@ -22,7 +22,7 @@ async function measure(name, claude, root) {
   const dir = join(root, name);
   const { home, cwd } = emptyHome(claude, dir);
   const log = createLog();
-  const tools = ["notes__add"];
+  const tools = [];
   const server = await start(tools);
   const proxy = await startLoggingProxy(server.url, log);
   /** Runs `act`, waits, and returns the number of `tools/list` requests that arrived in that time. */
@@ -44,11 +44,11 @@ async function measure(name, claude, root) {
       result.connected = log.listRequests() > 0;
       if (!result.connected) return;
       result.noChange = await listsAfter("wait, no change");
-      result.silentChange = await listsAfter("add the tool tasks__list, send no notification", () => void tools.push("tasks__list"));
+      result.silentChange = await listsAfter("add the tool notes__add, send no notification", () => void tools.push("notes__add"));
       if (!server.notify) return;
       result.notification = await listsAfter("send notifications/tools/list_changed", server.notify);
-      result.removal = await listsAfter("remove the tool notes__add, send the notification", () => {
-        tools.shift();
+      result.secondChange = await listsAfter("replace notes__add with tasks__list, send the notification", () => {
+        tools.splice(0, 1, "tasks__list");
         return server.notify();
       });
     });
