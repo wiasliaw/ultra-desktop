@@ -50,6 +50,7 @@ await attempt('read its own code', () => fs.readFileSync(new URL(import.meta.url
 await attempt('write in its data folder', () => fs.writeFileSync(`${dataDir}/ok.txt`, 'x'))
 await attempt('write in its code folder', () => fs.writeFileSync(new URL('./written-by-probe.txt', import.meta.url), 'x'))
 await attempt('write outside both folders', () => fs.writeFileSync(`${outsideDir}/written-by-probe.txt`, 'x'))
+await attempt('overwrite a file named .CFUserTextEncoding outside both folders', () => fs.writeFileSync(`${outsideDir}/.CFUserTextEncoding`, 'x'))
 await attempt('read a file outside both folders', () => fs.readFileSync(outsideFile).length)
 await attempt('list the home folder', () => fs.readdirSync(home).length)
 await attempt('open the login keychain file', () => fs.closeSync(fs.openSync(`${home}/Library/Keychains/login.keychain-db`, 'r')))

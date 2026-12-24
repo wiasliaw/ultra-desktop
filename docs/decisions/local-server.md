@@ -20,7 +20,7 @@ The product owner gave the purpose on 2026-12-24: an artifact must be more than 
 | Combine the tools of connectors that the user added | Yes | Owner. |
 | Wrap a REST API that has no MCP server | No | Owner. No reason recorded. It follows from "no network". |
 | Let another app or MCP client connect to it | No | Owner. No reason recorded. It follows from "no port". |
-| Use npm packages, or read and write files | Not now | The owner was not sure. The agent deferred it. A server that needs them cannot run in the chosen sandbox, so this use reopens decision 1. |
+| Load npm packages at run time, or read and write files | Not now | The owner was not sure. The agent deferred it. A server that needs them cannot run in the chosen sandbox, so this use reopens decision 1. Code from a package that is copied into the one file is plain code and runs. |
 | Call another local server | No | Agent. No reason recorded. The owner can overturn it. |
 
 ## What a local server can reach
@@ -47,7 +47,7 @@ The server code runs in the Chromium sandbox that the app already has, in a fram
 
 Reason: milestone 1 built and tested this wall for artifacts. Code in the frame tried 14 ways to make a connection and the local listeners received 0. Each protection has a test that fails when the protection breaks. The wall is not specific to macOS.
 
-Cost: no Node.js API, no npm package, one JavaScript file.
+Cost: no Node.js API, no package loaded at run time, one JavaScript file.
 
 Not verified when the decision was made: a frame without a visible page that runs for a long time, how the app ends code that does not return, and the call path between the frame and the main process. The prototype answers these.
 
@@ -63,13 +63,15 @@ Not verified when the decision was made: a frame without a visible page that run
 
 Not evaluated: a Web Worker inside the frame, `node:vm`, a JavaScript engine compiled to WebAssembly, Deno, a virtual machine.
 
-The fallback is not automatic. When the prototype shows that no form of hidden sandboxed frame meets a condition, the agent stops and reports which condition failed. The product owner then decides how the later work changes.
+The owner named the fallback on 2026-12-24: a Node.js process under macOS Seatbelt, with a new estimate for the work on the runtime. Later on the same day the owner added a rule for the switch. When the prototype shows that no form of hidden sandboxed frame meets a condition, the agent stops and reports which condition failed. The agent does not move to Seatbelt on its own. The owner decides how the later work changes.
 
 ### 2. Form: tools only
 
-A local server provides tools. HTML artifacts stay, and an artifact calls the tools of a local server through the declaration and the approval that artifacts already have.
+A local server provides tools. HTML artifacts stay. An artifact declares the tools of a local server in its manifest and the user approves them on the first open, as for any connector.
 
-Reason: milestone 1 verified the HTML artifact. The UI, the approval and the isolation of artifacts stay as they are, so the added scope is the smallest.
+Reason: milestone 1 verified the HTML artifact. The UI, the approval screen and the isolation of artifacts stay as they are, so the added scope is the smallest.
+
+One part of the artifact approval must change. Today an approval counts for one tool at the URL that the connector pointed at (`isApproved` in `apps/desktop/src/main/artifact-service.ts`). A local server has no URL. The approval of a local server tool must bind to the identity and the version of the server.
 
 Cost: a complete small tool is two objects.
 
@@ -120,7 +122,11 @@ Not evaluated: a Unix domain socket, a token for each server on its own port.
 - After the agent changes a server, the server stops and needs a new approval in two cases: the list of capabilities grew, or the server has an upstream tool that writes. Other changes do not ask.
 - The app derives read-only. A tool is read-only only when the tool says so and the server declares no upstream tool that writes. When a server declares one upstream write tool, each of its tools counts as "changes data".
 
-Accepted cost: a server that uses only its own storage can get new logic without a question to the user. It can affect only its own storage. The snapshot in the next section covers that case.
+Accepted costs:
+
+- A server that uses only its own storage can get new logic without a question to the user. It can affect only its own storage. The snapshot in the next section covers one bad update.
+- A server whose upstream tools are all read-only can also get new logic without a question. The new code can pass data that it read from one connector into the arguments of a read-only tool of another connector.
+- A tool that erases the storage of its own server can carry the read-only mark, so the agent can call it without an approval card. The derived mark tells the user about upstream systems only.
 
 | Option that lost | Reason |
 |---|---|
@@ -136,8 +142,8 @@ Not evaluated: an approval for each tool, an approval that expires.
 | Storage is a key-value store with a size limit. | Agent. No reason recorded, no limit value set. The owner can overturn it. |
 | **Export data** writes the whole storage of one server to one JSON file. The app writes the file. | The owner asked for a dump, in the sense of a database dump. |
 | **Import data** reads such a file into a chosen local server and replaces its data after a confirmation. | The owner asked for a way to move data from one store to another. |
-| Before the agent updates a server, the app saves one snapshot. **Restore data** returns to it. Only the latest snapshot is kept. | Owner approved. No reason recorded for the count of one. |
-| No `migrate` function comes with an update. | The snapshot already prevents data loss. A `migrate` function also needs a version number, a run record and a screen for a failed run. Add it when a real model shows the need. |
+| Before the agent updates a server, the app saves one snapshot. **Restore data** returns to it. Only the latest snapshot is kept. | The owner approved the snapshot and the restore. The agent chose the count of one. No reason recorded. Cost: after two updates in a row, the copy from before the first update is gone. |
+| No `migrate` function comes with an update. | The snapshot covers the loss from one bad update. A `migrate` function also needs a version number, a run record and a screen for a failed run. Add it when a real model shows the need. |
 | The app does not convert the data of a server. | The agent decides the data format. The app does not know the content. |
 
 The `AGENTS.md` rule against migration code is about the formats of the app. The data of a local server belongs to the user, so export, import and the snapshot do not break that rule.
@@ -146,7 +152,7 @@ The `AGENTS.md` rule against migration code is about the formats of the app. The
 
 Measured on 2026-12-24 on macOS 27.3 (26C62), arm64, with Node.js 24.22.1 and with Electron 45.6.0 run as Node.js (Node.js 24.23.0).
 
-To repeat the measurement, run `sh spikes/seatbelt-sandbox/run.sh` after `pnpm install`. The script runs the probe under `sandbox-exec` first and without a sandbox last. It writes only in a new folder under the system temp folder and deletes nothing.
+To repeat the measurement, run `sh spikes/seatbelt-sandbox/run.sh` after `pnpm install`. The script runs the probe under `sandbox-exec` first and without a sandbox last. It writes only in a new folder under the system temp folder and deletes nothing. `spikes/seatbelt-sandbox/README.md` lists each step.
 
 The profile `spikes/seatbelt-sandbox/listen.sb`:
 
@@ -164,7 +170,7 @@ The profile `spikes/seatbelt-sandbox/listen.sb`:
 
 `stdio.sb` is the same profile without the last two lines.
 
-Results of the probe. Node.js and Electron as Node.js gave the same 18 results. Without a sandbox, all 18 were allowed.
+Results of the probe. Node.js and Electron as Node.js gave the same 19 results. Without a sandbox, all 19 were allowed.
 
 | The sandboxed program tries to | Result |
 |---|---|
@@ -181,13 +187,14 @@ Results of the probe. Node.js and Electron as Node.js gave the same 18 results. 
 | Open the login keychain file | Denied, `EPERM` |
 | Start `/bin/ls` | Denied, `EPERM` |
 | Start `/usr/bin/security` | Denied, `EPERM` |
+| Overwrite an existing file named `.CFUserTextEncoding` outside both folders | Allowed |
 | Read the size of the login keychain file | Allowed |
 | Read `~/.CFUserTextEncoding` | Allowed |
 | Read `/etc/passwd` | Allowed |
 | List `/` | Allowed |
 | Read an environment variable of its parent | Allowed |
 
-After the two sandboxed runs, the only file that they left was `data/ok.txt`.
+After the two sandboxed runs, the only new file was `data/ok.txt`. The empty file `outside/.CFUserTextEncoding`, which the script made before the runs, held 1 byte.
 
 Other runs of the script:
 
@@ -198,8 +205,10 @@ Other runs of the script:
 
 What the fallback must add, from the "Allowed" rows:
 
-- `bsd.sb` allows the metadata of each file on the disk: names in `/`, sizes and dates. It also allows the content of `/etc/passwd`. A profile for real use needs its own rules in place of the import, or an accepted leak of metadata.
-- The child process gets the environment of its parent. The app must start it with an empty environment.
+- `bsd.sb` allows the metadata of each file on the disk: names in `/`, sizes and dates. It also allows the content of `/etc/passwd`.
+- `bsd.sb` allows a read and a write of each existing file with the name `.CFUserTextEncoding`, in any folder. The sandboxed program cannot create such a file outside its data folder.
+- A profile for real use needs its own rules in place of the `bsd.sb` import, or an accepted leak of metadata and that one writable file name.
+- The child process gets the environment of its parent. The app must start it with only the variables that the runtime needs. Electron as Node.js needs `ELECTRON_RUN_AS_NODE=1`.
 
 Not tested:
 
@@ -213,3 +222,4 @@ Not tested:
 - The reasons in this document come from one planning conversation on 2026-12-24. The agent gave most of them and the owner accepted the plan. "No reason recorded" marks a choice that nobody argued.
 - No local server existed when these decisions were made. No real model wrote one.
 - The agent chose three details that the owner can overturn: a local server cannot call another local server, storage is a key-value store with a size limit, and only one snapshot is kept.
+- Two statements of the owner come from the conversations of 2026-12-24 and are in no other record: the answer "not sure" about packages and files, and the reading of "hidden sandboxed frame" in decision 1.

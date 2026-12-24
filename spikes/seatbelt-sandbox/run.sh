@@ -1,7 +1,4 @@
 #!/bin/sh
-# Usage: sh spikes/seatbelt-sandbox/run.sh
-# Runs each probe under sandbox-exec first, then once without a sandbox as the control.
-# It writes only in a new folder under the system temp folder and deletes nothing.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,6 +10,7 @@ electron_app=${electron%/Contents/MacOS/Electron}
 work=$(realpath "$(mktemp -d)")
 mkdir "$work/code" "$work/data" "$work/outside"
 cp "$here/probe.mjs" "$here/echo.mjs" "$work/code/"
+: > "$work/outside/.CFUserTextEncoding"
 cd "$work/code"
 
 own=47911
@@ -33,6 +31,7 @@ echo "== 2. Electron as Node under listen.sb"
 ELECTRON_RUN_AS_NODE=1 probe sandbox listen.sb "$electron_app" "$electron"
 echo "== 3. Files that the sandboxed runs left (expected: data/ok.txt only)"
 find "$work" -name '*.txt'
+echo "outside/.CFUserTextEncoding: $(wc -c < "$work/outside/.CFUserTextEncoding" | tr -d ' ') bytes (0 before the runs)"
 echo "== 4. A process outside the sandbox calls the sandboxed listener"
 STAY=1 probe sandbox listen.sb "$node" "$node" > /dev/null &
 sleep 2

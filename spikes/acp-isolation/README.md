@@ -24,7 +24,7 @@ pnpm install --ignore-workspace
 node run.mjs
 ```
 
-One run sends one prompt to Claude Code, so it uses your Claude account. The script prints `PASS` or `FAIL` and the evidence for each check. It writes the full record to `evidence.json` in a new temporary directory and prints that path. The exit code is 0 only when all four checks pass.
+One run sends one prompt to Claude Code, so it uses your Claude account. Only the product owner runs this script. An agent session must not run it: see the rule about real models in [AGENTS.md](../../AGENTS.md). The script prints `PASS` or `FAIL` and the evidence for each check. It writes the full record to `evidence.json` in a new temporary directory and prints that path. The exit code is 0 only when all four checks pass.
 
 ## What the script does
 
