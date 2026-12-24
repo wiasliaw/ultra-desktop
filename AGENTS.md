@@ -4,7 +4,7 @@
 * Do not commit any secret, token, or API key.
 * After you open a PR, move the ticket to In Review and add a comment with the PR link to the ticket.
 * Agents own this codebase. The product owner does not review code. The product owner judges the result as a user of the app.
-* Every PR gets a review from a separate agent session that did not write the code. That session runs `/engineering:code-review`. Merge the PR yourself when the review has no blocking finding and CI passes at the current head.
+* Every PR gets a review from a separate agent session that did not write the code. That session runs `/code-review`. Merge the PR yourself when the review has no blocking finding and CI passes at the current head.
 * When the review finds a point that needs a decision: decide, and record the decision and the reason in the PR. Ask the product owner only before an action that you cannot undo.
 * A PR that changes credentials, the artifact sandbox, or a permission check must keep or add a test that fails when the protection breaks.
 * A PR that changes what the user sees must include a screenshot or a recording from the real app.
