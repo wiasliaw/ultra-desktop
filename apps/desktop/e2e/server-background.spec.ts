@@ -18,7 +18,7 @@ interface BackgroundRun {
   after: Calls
 }
 
-const waitMs = Number(process.env.BACKGROUND_WAIT_MS ?? 15_000)
+const waitMs = Number(process.env.BACKGROUND_WAIT_MS ?? 600_000)
 
 test('a call returns within 1 second after the app was minimized and without focus', async ({ userDataDir, homeDir }) => {
   test.setTimeout(waitMs + 120_000)
