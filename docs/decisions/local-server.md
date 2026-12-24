@@ -71,7 +71,9 @@ A local server provides tools. HTML artifacts stay. An artifact declares the too
 
 Reason: milestone 1 verified the HTML artifact. The UI, the approval screen and the isolation of artifacts stay as they are, so the added scope is the smallest.
 
-One part of the artifact approval must change. Today an approval counts for one tool at the URL that the connector pointed at (`isApproved` in `apps/desktop/src/main/artifact-service.ts`). A local server has no URL. The approval of a local server tool must bind to the identity and the version of the server.
+One part of each approval must change. Today an approval counts for one tool at the URL that the connector pointed at. The artifact approval does this in `isApproved` (`apps/desktop/src/main/artifact-service.ts`). The chat approval "allow for this chat" does it in `authorizeCall` (`apps/desktop/src/main/chat-service.ts`) and in `packages/mcp-gateway/src/agent-endpoint.ts`. A local server has no URL. If each local server gets the same empty URL, one approval covers a tool with the same name on each local server. Both approvals must bind to the identity and the version of the server.
+
+Not decided here: what "version" means, and so which updates of a server end the approval of its tools in an artifact or in a chat. The work on the gateway decides it and records it.
 
 Cost: a complete small tool is two objects.
 
@@ -122,7 +124,7 @@ Not evaluated: a Unix domain socket, a token for each server on its own port.
 - After the agent changes a server, the server stops and needs a new approval in two cases: the list of capabilities grew, or the server has an upstream tool that writes. Other changes do not ask.
 - The app derives read-only. A tool is read-only only when the tool says so and the server declares no upstream tool that writes. When a server declares one upstream write tool, each of its tools counts as "changes data".
 
-Accepted costs:
+Costs of this rule. The owner accepted the first one with the plan. The review of this document found the other two, and the owner has not seen them yet.
 
 - A server that uses only its own storage can get new logic without a question to the user. It can affect only its own storage. The snapshot in the next section covers one bad update.
 - A server whose upstream tools are all read-only can also get new logic without a question. The new code can pass data that it read from one connector into the arguments of a read-only tool of another connector.
@@ -222,4 +224,4 @@ Not tested:
 - The reasons in this document come from one planning conversation on 2026-12-24. The agent gave most of them and the owner accepted the plan. "No reason recorded" marks a choice that nobody argued.
 - No local server existed when these decisions were made. No real model wrote one.
 - The agent chose three details that the owner can overturn: a local server cannot call another local server, storage is a key-value store with a size limit, and only one snapshot is kept.
-- Two statements of the owner come from the conversations of 2026-12-24 and are in no other record: the answer "not sure" about packages and files, and the reading of "hidden sandboxed frame" in decision 1.
+- The answer "not sure" of the owner about packages and files comes from the planning conversation of 2026-12-24 and is in no other record.
