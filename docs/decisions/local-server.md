@@ -1,6 +1,6 @@
 # The local server
 
-Date: 2026-12-24. Status: decided by the product owner. The sandbox decision waits for a prototype. The result of the prototype goes in `docs/decisions/server-runtime.md`.
+Date: 2026-12-24. Status: decided by the product owner. A prototype in the real app answered the open point of decision 1: a hidden sandboxed frame is feasible. The result is in `docs/decisions/server-runtime.md`.
 
 Read this document before you change how a local server runs, what it can reach, or when the app asks the user about it. Each decision lists the options that lost and the reason, so that you can judge a new case without the planning conversation.
 
