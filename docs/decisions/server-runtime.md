@@ -57,7 +57,7 @@ The tests are in `apps/desktop/e2e`. `servers.spec.ts`, `server-protections.spec
 | Condition | Result | Evidence |
 |---|---|---|
 | 1. A call from the main process, with no artifact open | Met | "the main process calls a tool of a server that the user does not see, while no artifact is open": the tool `add` answers `{ count: 2 }`, then `{ count: 5 }`. |
-| 2. A call within 1 second after 10 minutes in the background | Met | Real wait of 600,001 ms: the first call took 0.7 ms, and the slowest of 20 calls took 122.8 ms. See the next section. |
+| 2. A call within 1 second after 10 minutes in the background | Met | Real wait of 600,002 ms: the first call took 0.4 ms, and the slowest of 20 calls took 137.4 ms. See the next section. |
 | 3. 14 ways to make a connection | Met | "a server reaches no network destination in the 14 ways of the artifact test": the HTTP listener got only `GET /control`, the UDP listener got only `control`. The probe is the same code as in the artifact test. The network log holds no name lookup of the program. |
 | 4. No token, no Node.js, Electron or app API | Met | "a server reads no token and gets no API of Node.js, Electron or the app page", with a connected server that issued tokens and a gateway endpoint in use. "the app API refuses the page of a server and sends it nothing" gives the page the IPC of Electron on purpose, and the app still refuses. |
 | 5. Endless loop | Met | "an endless loop fails the call within the time limit, the window stays usable, and the next call succeeds": the call fails after 10 seconds. During the loop, the window took text and clicks, and another server answered. |
@@ -70,18 +70,18 @@ Playwright cannot measure this condition. It starts an app with `--disable-backg
 
 The run uses two servers. One is as the app starts it. The window of the other one was shown once and hidden again, because Chromium counts only such a page as hidden.
 
-| 5 calls each | Before | After 600,001 ms |
+| 5 calls each | Before | After 600,002 ms |
 |---|---|---|
-| Echo, plain server | 0.2 to 0.8 ms | 0.2 to 0.7 ms |
-| Ten timers, plain server | 116.1 to 122.4 ms | 114.8 to 121.8 ms |
-| Echo, server hidden again | 0.2 to 0.5 ms | 0.2 to 0.4 ms |
-| Ten timers, server hidden again | 112.4 to 121.4 ms | 117.1 to 122.8 ms |
+| Echo, plain server | 0.3 to 0.7 ms | 0.2 to 0.4 ms |
+| Ten timers, plain server | 112.3 to 122.1 ms | 120.8 to 133.6 ms |
+| Echo, server hidden again | 0.2 to 0.6 ms | 0.2 to 0.3 ms |
+| Ten timers, server hidden again | 111.5 to 120.2 ms | 126.6 to 137.4 ms |
 
-**What the kept test proves.** It waits 15 seconds. It proves that a server escapes the throttling that Chromium applies to a hidden page from the first seconds. With `backgroundThrottling: false` removed, ten timers took 9,549 ms and the test failed. The test also runs a control page with throttling on. When the system does not throttle the control, the test reports itself as skipped.
+**What the kept test proves.** It waits 15 seconds. It proves that a server escapes the throttling that Chromium applies to a hidden page from the first seconds. With `backgroundThrottling: false` removed, ten timers took 9,379 ms and the test failed. The test also runs a control page with throttling on. When the system does not throttle the control, the test reports itself as skipped, because it then proves nothing. This happens when the screen is locked. On the macOS machine of CI the control was throttled and the test passed.
 
 **What only the 10 minute runs prove.** Chromium throttles harder after minutes: ten timers took more than 3 minutes in an `iframe` with throttling on. Only a real wait shows that a server escapes that stage too.
 
-**Limit of the 10 minute run.** The display turned off about 6 minutes into the run of the final code, and the screen locked at some point after that. An `iframe` run that also minimized the app before the lock stayed throttled to its end, so the lock did not make a run easier that had started before it. The comparison run of the same form had an unlocked screen for the full 10 minutes, and its ten timers took 113 ms.
+**The state of the screen.** The display was on and the screen was unlocked for the full run. In an earlier run of the same code the display turned off after about 6 minutes, and the screen locked later. Its slowest call after the wait took 122.8 ms (`results/background-10-minutes-locked-screen.json`).
 
 ## Start time and memory
 
