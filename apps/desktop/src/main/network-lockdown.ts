@@ -1,7 +1,8 @@
 import type { CommandLine, Session, WebContents } from 'electron'
 import { ARTIFACT_SCHEME } from './artifact-document'
+import { SERVER_SCHEME } from './server-document'
 
-const LOCAL_SCHEMES = new Set(['devtools:', 'data:', 'blob:', 'about:', `${ARTIFACT_SCHEME}:`])
+const LOCAL_SCHEMES = new Set(['devtools:', 'data:', 'blob:', 'about:', `${ARTIFACT_SCHEME}:`, `${SERVER_SCHEME}:`])
 
 // A page can make Chromium look up a host name without any request, for
 // example with <link rel="dns-prefetch">. The lookup goes to the resolver of
@@ -47,7 +48,8 @@ export async function lockDownSession(session: Session, devServerOrigin: string 
   })
 }
 
-export function lockDownWebContents(contents: WebContents, appUrl: string): void {
+/** `appUrl` is undefined for the page of a local server: that page never leaves its first document. */
+export function lockDownWebContents(contents: WebContents, appUrl: string | undefined): void {
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   // The window shows the app and nothing else. An artifact frame shows the

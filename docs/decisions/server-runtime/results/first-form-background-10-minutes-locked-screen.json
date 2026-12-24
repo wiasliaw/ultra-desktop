@@ -1,0 +1,34 @@
+{
+ "throttlingIsOn": true,
+ "waitedMs": 600001,
+ "window": {
+  "atStart": {
+   "minimized": true,
+   "focused": false
+  },
+  "atEnd": {
+   "minimized": true,
+   "focused": false
+  }
+ },
+ "before": {
+  "plain": {
+   "echo": "0.8 0.3 0.3 0.3 0.2",
+   "ten_timers": "119.8 116.1 119.9 122.4 116.8"
+  },
+  "hidden-again": {
+   "echo": "0.5 0.3 0.3 0.2 0.2",
+   "ten_timers": "112.4 121.4 121.1 116.8 117.6"
+  }
+ },
+ "after": {
+  "plain": {
+   "echo": "0.7 0.2 0.3 0.2 0.2",
+   "ten_timers": "120.4 115.4 121.8 114.8 120.1"
+  },
+  "hidden-again": {
+   "echo": "0.4 0.2 0.3 0.2 0.2",
+   "ten_timers": "117.1 117.4 122.8 118.6 119.1"
+  }
+ }
+}

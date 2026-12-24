@@ -9,7 +9,7 @@ describe('isAllowedRequest', () => {
     }
   )
 
-  it.each(['file:///app/index.html', 'artifact://id/', 'data:text/plain,x', 'blob:null/1', 'devtools://devtools/x'])('allows %s', (url) => {
+  it.each(['file:///app/index.html', 'artifact://id/', 'server://page/', 'data:text/plain,x', 'blob:null/1', 'devtools://devtools/x'])('allows %s', (url) => {
     expect(isAllowedRequest(url, undefined)).toBe(true)
   })
 

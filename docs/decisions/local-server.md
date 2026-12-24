@@ -1,6 +1,6 @@
 # The local server
 
-Date: 2026-12-24. Status: decided by the product owner. The sandbox decision waits for a prototype. The result of the prototype goes in `docs/decisions/server-runtime.md`.
+Date: 2026-12-24. Status: decided by the product owner. A prototype in the real app answered the open point of decision 1: a hidden sandboxed frame is feasible. The result is in `docs/decisions/server-runtime.md`.
 
 Read this document before you change how a local server runs, what it can reach, or when the app asks the user about it. Each decision lists the options that lost and the reason, so that you can judge a new case without the planning conversation.
 
@@ -61,7 +61,7 @@ Not verified when the decision was made: a frame without a visible page that run
 | Node.js `--permission` | The Node.js documentation says that the permission model gives no security guarantee against malicious code. |
 | No sandbox, approval only | It breaks the guard line above. |
 
-Not evaluated: a Web Worker inside the frame, `node:vm`, a JavaScript engine compiled to WebAssembly, Deno, a virtual machine.
+A Web Worker inside the frame was not evaluated here. The prototype evaluated it later and chose it: see `server-runtime.md`. Not evaluated: `node:vm`, a JavaScript engine compiled to WebAssembly, Deno, a virtual machine.
 
 The owner named the fallback on 2026-12-24: a Node.js process under macOS Seatbelt, with a new estimate for the work on the runtime. Later on the same day the owner added a rule for the switch. When the prototype shows that no form of hidden sandboxed frame meets a condition, the agent stops and reports which condition failed. The agent does not move to Seatbelt on its own. The owner decides how the later work changes.
 

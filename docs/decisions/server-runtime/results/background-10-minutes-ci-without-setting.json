@@ -1,0 +1,37 @@
+{
+ "control10Timers": {
+  "worker": 142,
+  "page": 15004
+ },
+ "waitedMs": 600010,
+ "window": {
+  "atStart": {
+   "minimized": true,
+   "focused": false
+  },
+  "atEnd": {
+   "minimized": true,
+   "focused": false
+  }
+ },
+ "before": {
+  "plain": {
+   "echo": "8.3 0.5 0.6 0.4 0.6",
+   "ten_timers": "384.3 351.8 389.9 348 358.8"
+  },
+  "hidden-again": {
+   "echo": "1.1 0.4 8.1 0.4 9",
+   "ten_timers": "127.7 141.8 148.3 156.2 130.1"
+  }
+ },
+ "after": {
+  "plain": {
+   "echo": "11.8 0.5 0.5 0.6 0.7",
+   "ten_timers": "508 399 526.7 676.1 607.9"
+  },
+  "hidden-again": {
+   "echo": "3.9 0.7 0.5 0.7 0.6",
+   "ten_timers": "162.8 150.9 148.4 148.4 153.6"
+  }
+ }
+}

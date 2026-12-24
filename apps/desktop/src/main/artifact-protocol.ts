@@ -1,10 +1,6 @@
-import { protocol, type Session } from 'electron'
+import type { Session } from 'electron'
 import { ARTIFACT_CSP, ARTIFACT_SCHEME, renderArtifactDocument } from './artifact-document'
 import { readArtifact, type ArtifactId, type ArtifactStore } from './artifact-store'
-
-export function registerArtifactScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: ARTIFACT_SCHEME, privileges: { standard: true, secure: true } }])
-}
 
 export function serveArtifacts(session: Session, store: ArtifactStore): void {
   session.protocol.handle(ARTIFACT_SCHEME, async (request) => {

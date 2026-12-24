@@ -1,11 +1,12 @@
 import { createMcpGateway } from '@ultra-desktop/mcp-gateway'
-import { app, BrowserWindow, nativeTheme, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, protocol, safeStorage, session, shell } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { IpcChannel } from '../shared/ultra-api'
 import { resolveAgentDefinition } from './agent-definition'
 import { AGENT_INSTRUCTIONS } from './agent-instructions'
-import { registerArtifactScheme, serveArtifacts } from './artifact-protocol'
+import { ARTIFACT_SCHEME } from './artifact-document'
+import { serveArtifacts } from './artifact-protocol'
 import { createArtifactService } from './artifact-service'
 import { createChatService, HOST_SERVER_NAME } from './chat-service'
 import { claudeSearchPath } from './claude-code'
@@ -14,6 +15,8 @@ import { broadcast, registerIpc } from './ipc'
 import { keepSystemKeychain } from './keychain'
 import { blockNameResolution, lockDownSession, lockDownWebContents } from './network-lockdown'
 import { createSafeStorageSecretStore } from './safe-storage-secret-store'
+import { SERVER_SCHEME } from './server-document'
+import { createServerRuntime } from './server-runtime'
 import { userDataOverride } from './user-data'
 
 const userDataDir = userDataOverride(process.env)
@@ -23,7 +26,7 @@ if (userDataDir) {
 
 keepSystemKeychain(app.commandLine, process.env)
 
-registerArtifactScheme()
+protocol.registerSchemesAsPrivileged([ARTIFACT_SCHEME, SERVER_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true } })))
 
 const log = {
   info: (message: string) => console.log(message),
@@ -33,6 +36,10 @@ const log = {
 const devServerUrl = process.env.ELECTRON_RENDERER_URL
 blockNameResolution(app.commandLine, devServerUrl && new URL(devServerUrl).origin)
 const appUrl = devServerUrl ?? pathToFileURL(fileURLToPath(new URL('../renderer/index.html', import.meta.url))).href
+
+// Nothing in the app starts a local server yet. The e2e tests reach the runtime
+// through this export. No page can.
+export const servers = createServerRuntime()
 
 function createMainWindow(): void {
   const window = new BrowserWindow({
@@ -47,6 +54,8 @@ function createMainWindow(): void {
     webPreferences: { preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)) }
   })
   lockDownWebContents(window.webContents, appUrl)
+  // The app stays open while any window exists, and a local server runs in a hidden one.
+  window.once('closed', () => app.quit())
   void window.loadURL(appUrl)
 }
 

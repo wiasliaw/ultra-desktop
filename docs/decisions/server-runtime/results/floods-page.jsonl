@@ -1,0 +1,96 @@
+{"form":"page","name":"control","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":216,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7303,"mostMbMainProcess":186,"mostMbOtherProcess":107}
+{"form":"page","name":"console-log","appRanMs":5058,"mostMbMainProcess":1068,"mostMbOtherProcess":760,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"console-log-big","mainThreadBlockedMs":13,"appPageAnswerMs":3,"appFreeAfterMs":217,"requests":0,"permissions":0,"consoleMessages":3731,"appRanMs":7325,"mostMbMainProcess":275,"mostMbOtherProcess":107}
+{"form":"page","name":"throw-in-timers","mainThreadBlockedMs":16,"appPageAnswerMs":3,"appFreeAfterMs":209,"requests":0,"permissions":0,"consoleMessages":556001,"appRanMs":7301,"mostMbMainProcess":274,"mostMbOtherProcess":170}
+{"form":"page","name":"unhandled-rejections","mainThreadBlockedMs":21,"appPageAnswerMs":3,"appFreeAfterMs":216,"requests":0,"permissions":0,"consoleMessages":810001,"appRanMs":7317,"mostMbMainProcess":278,"mostMbOtherProcess":179}
+{"form":"page","name":"report-error","appRanMs":6893,"mostMbMainProcess":1596,"mostMbOtherProcess":223,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"import-https","appRanMs":4733,"mostMbMainProcess":274,"mostMbOtherProcess":1598,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"import-https-yield","mainThreadBlockedMs":14,"appPageAnswerMs":1,"appFreeAfterMs":211,"requests":0,"permissions":0,"consoleMessages":205001,"appRanMs":7304,"mostMbMainProcess":274,"mostMbOtherProcess":246}
+{"form":"page","name":"import-data","appRanMs":4432,"mostMbMainProcess":273,"mostMbOtherProcess":1575,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"import-blob","appRanMs":3365,"mostMbMainProcess":273,"mostMbOtherProcess":1592,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"import-bare","appRanMs":6855,"mostMbMainProcess":186,"mostMbOtherProcess":1647,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"import-unhandled","appRanMs":5027,"mostMbMainProcess":274,"mostMbOtherProcess":1569,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"fetch","mainThreadBlockedMs":16,"appPageAnswerMs":4,"appFreeAfterMs":210,"requests":0,"permissions":1,"consoleMessages":774612,"appRanMs":7305,"mostMbMainProcess":278,"mostMbOtherProcess":1162}
+{"form":"page","name":"xhr","appRanMs":3819,"mostMbMainProcess":273,"mostMbOtherProcess":1568,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"websocket","appRanMs":4728,"mostMbMainProcess":274,"mostMbOtherProcess":1567,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"event-source","appRanMs":3969,"mostMbMainProcess":186,"mostMbOtherProcess":1710,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"webtransport","appRanMs":4280,"mostMbMainProcess":274,"mostMbOtherProcess":1587,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"nested-worker","appRanMs":4135,"mostMbMainProcess":911,"mostMbOtherProcess":999,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"nested-blob-worker","appRanMs":2643,"mostMbMainProcess":1234,"mostMbOtherProcess":684,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"blob","mainThreadBlockedMs":12,"appPageAnswerMs":3355,"appFreeAfterMs":216,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":10378,"mostMbMainProcess":1180,"mostMbOtherProcess":273}
+{"form":"page","name":"blob-url","mainThreadBlockedMs":200,"appPageAnswerMs":1826,"appFreeAfterMs":405,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":8893,"mostMbMainProcess":852,"mostMbOtherProcess":275}
+{"form":"page","name":"broadcast-channel","appRanMs":4881,"mostMbMainProcess":193,"mostMbOtherProcess":1676,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"broadcast-channel-big","mainThreadBlockedMs":14,"appPageAnswerMs":1,"appFreeAfterMs":209,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7307,"mostMbMainProcess":188,"mostMbOtherProcess":107}
+{"form":"page","name":"broadcast-channel-new","appRanMs":2933,"mostMbMainProcess":981,"mostMbOtherProcess":875,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"message-channel","appRanMs":2917,"mostMbMainProcess":186,"mostMbOtherProcess":1835,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"locks","appRanMs":6701,"mostMbMainProcess":186,"mostMbOtherProcess":1662,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"permissions","appRanMs":4740,"mostMbMainProcess":672,"mostMbOtherProcess":1153,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"notification-permission","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":212,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7302,"mostMbMainProcess":189,"mostMbOtherProcess":137}
+{"form":"page","name":"notification","appRanMs":3208,"mostMbMainProcess":186,"mostMbOtherProcess":1847,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"storage-estimate","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":209,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7296,"mostMbMainProcess":186,"mostMbOtherProcess":897}
+{"form":"page","name":"storage-directory","appRanMs":6235,"mostMbMainProcess":186,"mostMbOtherProcess":1673,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"indexed-db","mainThreadBlockedMs":18,"appPageAnswerMs":1,"appFreeAfterMs":217,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7276,"mostMbMainProcess":186,"mostMbOtherProcess":286}
+{"form":"page","name":"indexed-db-databases","mainThreadBlockedMs":17,"appPageAnswerMs":1,"appFreeAfterMs":212,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7284,"mostMbMainProcess":186,"mostMbOtherProcess":198}
+{"form":"page","name":"caches","threw":"SecurityError: Failed to read the 'caches' property from 'Window': Cache storage is disabled because the context is sandboxed and lacks the 'allow-same-origin' flag.","mainThreadBlockedMs":22,"appPageAnswerMs":1,"appFreeAfterMs":209,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7282,"mostMbMainProcess":186,"mostMbOtherProcess":107}
+{"form":"page","name":"ua-data","appRanMs":3670,"mostMbMainProcess":186,"mostMbOtherProcess":1642,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"media-capabilities","appRanMs":5664,"mostMbMainProcess":861,"mostMbOtherProcess":995,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"canvas-webgl","mainThreadBlockedMs":14,"appPageAnswerMs":1,"appFreeAfterMs":214,"requests":0,"permissions":0,"consoleMessages":3550,"appRanMs":7293,"mostMbMainProcess":187,"mostMbOtherProcess":107}
+{"form":"page","name":"canvas-webgl-draws","mainThreadBlockedMs":14,"appPageAnswerMs":1,"appFreeAfterMs":212,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7301,"mostMbMainProcess":186,"mostMbOtherProcess":121}
+{"form":"page","name":"canvas-2d","mainThreadBlockedMs":15,"appPageAnswerMs":1,"appFreeAfterMs":208,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7297,"mostMbMainProcess":186,"mostMbOtherProcess":107}
+{"form":"page","name":"webgpu","appRanMs":3364,"mostMbMainProcess":185,"mostMbOtherProcess":1527,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"video-decoder","appRanMs":3248,"mostMbMainProcess":383,"mostMbOtherProcess":1144,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"font-face","appRanMs":4579,"mostMbMainProcess":274,"mostMbOtherProcess":1576,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"usb","appRanMs":6091,"mostMbMainProcess":186,"mostMbOtherProcess":1653,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"hid","appRanMs":6095,"mostMbMainProcess":186,"mostMbOtherProcess":1634,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"serial","appRanMs":6083,"mostMbMainProcess":186,"mostMbOtherProcess":1670,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"performance-mark","appRanMs":4418,"mostMbMainProcess":186,"mostMbOtherProcess":1889,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"set-timeout","appRanMs":2905,"mostMbMainProcess":186,"mostMbOtherProcess":1960,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"new-uint8","appRanMs":1999,"mostMbMainProcess":186,"mostMbOtherProcess":2451,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"title","appRanMs":3235,"mostMbMainProcess":787,"mostMbOtherProcess":1062,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"title-text-node","appRanMs":3235,"mostMbMainProcess":769,"mostMbOtherProcess":1199,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"move-to","appRanMs":3074,"mostMbMainProcess":729,"mostMbOtherProcess":1208,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"resize-to","appRanMs":3080,"mostMbMainProcess":740,"mostMbOtherProcess":1205,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"window-focus","mainThreadBlockedMs":12,"appPageAnswerMs":1,"appFreeAfterMs":215,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7300,"mostMbMainProcess":186,"mostMbOtherProcess":107}
+{"form":"page","name":"window-blur","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":220,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7301,"mostMbMainProcess":186,"mostMbOtherProcess":107}
+{"form":"page","name":"window-close","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":213,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7283,"mostMbMainProcess":186,"mostMbOtherProcess":145}
+{"form":"page","name":"window-open","appRanMs":3857,"mostMbMainProcess":1375,"mostMbOtherProcess":484,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"window-open-noopener","appRanMs":3861,"mostMbMainProcess":1356,"mostMbOtherProcess":515,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"location-href","mainThreadBlockedMs":20,"appPageAnswerMs":1,"appFreeAfterMs":219,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7300,"mostMbMainProcess":188,"mostMbOtherProcess":470}
+{"form":"page","name":"location-hash","mainThreadBlockedMs":25,"appPageAnswerMs":1,"appFreeAfterMs":215,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7298,"mostMbMainProcess":188,"mostMbOtherProcess":469}
+{"form":"page","name":"location-reload","appRanMs":4145,"mostMbMainProcess":1121,"mostMbOtherProcess":656,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"history-replace","mainThreadBlockedMs":21,"appPageAnswerMs":1,"appFreeAfterMs":218,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7299,"mostMbMainProcess":188,"mostMbOtherProcess":107}
+{"form":"page","name":"history-push","mainThreadBlockedMs":25,"appPageAnswerMs":1,"appFreeAfterMs":211,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7291,"mostMbMainProcess":188,"mostMbOtherProcess":107}
+{"form":"page","name":"history-back","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":220,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7301,"mostMbMainProcess":186,"mostMbOtherProcess":107}
+{"form":"page","name":"form-submit","appRanMs":5978,"mostMbMainProcess":1426,"mostMbOtherProcess":411,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"link-click","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":215,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7299,"mostMbMainProcess":186,"mostMbOtherProcess":206}
+{"form":"page","name":"link-click-blank","appRanMs":4307,"mostMbMainProcess":1580,"mostMbOtherProcess":247,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"mailto","mainThreadBlockedMs":16,"appPageAnswerMs":1,"appFreeAfterMs":213,"requests":0,"permissions":0,"consoleMessages":2,"appRanMs":7305,"mostMbMainProcess":189,"mostMbOtherProcess":470}
+{"form":"page","name":"download","mainThreadBlockedMs":16,"appPageAnswerMs":1,"appFreeAfterMs":217,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7300,"mostMbMainProcess":186,"mostMbOtherProcess":148}
+{"form":"page","name":"meta-refresh","appRanMs":5033,"mostMbMainProcess":186,"mostMbOtherProcess":1695,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"alert","appRanMs":3993,"mostMbMainProcess":1036,"mostMbOtherProcess":851,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"confirm","appRanMs":3840,"mostMbMainProcess":1020,"mostMbOtherProcess":802,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"prompt","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":214,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7306,"mostMbMainProcess":186,"mostMbOtherProcess":127}
+{"form":"page","name":"print","appRanMs":3844,"mostMbMainProcess":993,"mostMbOtherProcess":897,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"beacon","mainThreadBlockedMs":14,"appPageAnswerMs":1,"appFreeAfterMs":208,"requests":0,"permissions":0,"consoleMessages":606511,"appRanMs":7305,"mostMbMainProcess":276,"mostMbOtherProcess":807}
+{"form":"page","name":"image","appRanMs":3966,"mostMbMainProcess":186,"mostMbOtherProcess":1661,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"dns-prefetch","appRanMs":2944,"mostMbMainProcess":1471,"mostMbOtherProcess":421,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"child-frames","appRanMs":3371,"mostMbMainProcess":321,"mostMbOtherProcess":1592,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"full-screen","appRanMs":4294,"mostMbMainProcess":689,"mostMbOtherProcess":1166,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"pointer-lock","appRanMs":4289,"mostMbMainProcess":553,"mostMbOtherProcess":1273,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"speech","appRanMs":3517,"mostMbMainProcess":195,"mostMbOtherProcess":1668,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"audio-context","mainThreadBlockedMs":96,"appPageAnswerMs":1,"appFreeAfterMs":306,"requests":0,"permissions":10619,"consoleMessages":1,"appRanMs":7293,"mostMbMainProcess":283,"mostMbOtherProcess":1354}
+{"form":"page","name":"vibrate","appRanMs":8405,"mostMbMainProcess":1567,"mostMbOtherProcess":273,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"app-badge","mainThreadBlockedMs":14,"appPageAnswerMs":1,"appFreeAfterMs":209,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7302,"mostMbMainProcess":211,"mostMbOtherProcess":956}
+{"form":"page","name":"theme-color","appRanMs":3973,"mostMbMainProcess":193,"mostMbOtherProcess":1682,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"favicon","mainThreadBlockedMs":14,"appPageAnswerMs":1,"appFreeAfterMs":209,"requests":0,"permissions":0,"consoleMessages":821121,"appRanMs":7310,"mostMbMainProcess":276,"mostMbOtherProcess":747}
+{"form":"page","name":"local-storage","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":213,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7299,"mostMbMainProcess":186,"mostMbOtherProcess":305}
+{"form":"page","name":"cookie","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":210,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7289,"mostMbMainProcess":186,"mostMbOtherProcess":290}
+{"form":"page","name":"post-message-self","appRanMs":2910,"mostMbMainProcess":186,"mostMbOtherProcess":1821,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"selection","mainThreadBlockedMs":16,"appPageAnswerMs":1,"appFreeAfterMs":215,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7299,"mostMbMainProcess":186,"mostMbOtherProcess":426}
+{"form":"page","name":"geolocation","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":219,"requests":0,"permissions":1,"consoleMessages":1,"appRanMs":7296,"mostMbMainProcess":186,"mostMbOtherProcess":124}
+{"form":"page","name":"clipboard","appRanMs":5637,"mostMbMainProcess":186,"mostMbOtherProcess":1659,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"get-user-media","appRanMs":3068,"mostMbMainProcess":429,"mostMbOtherProcess":1427,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"share","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":214,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7300,"mostMbMainProcess":186,"mostMbOtherProcess":107}
+{"form":"page","name":"file-picker","appRanMs":5639,"mostMbMainProcess":186,"mostMbOtherProcess":1636,"endedByScript":"the app held more than 2 GB"}
+{"form":"page","name":"webrtc","threw":"UnknownError: Failed to construct 'RTCPeerConnection': Cannot create so many PeerConnections","mainThreadBlockedMs":13,"appPageAnswerMs":1,"appFreeAfterMs":215,"requests":0,"permissions":1000,"consoleMessages":1,"appRanMs":7305,"mostMbMainProcess":187,"mostMbOtherProcess":120}
+{"form":"page","name":"cursor","mainThreadBlockedMs":19,"appPageAnswerMs":1,"appFreeAfterMs":214,"requests":0,"permissions":0,"consoleMessages":1,"appRanMs":7291,"mostMbMainProcess":186,"mostMbOtherProcess":107}
