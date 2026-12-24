@@ -31,4 +31,6 @@ setInterval(() => {
     }
   }
   pids.clear()
+  // The main process can hold the memory for longer. That must not end a server that starts next.
+  memoryMb.length = 0
 }, CHECK_MS)

@@ -20,7 +20,7 @@ Each server has one window that the app never shows (`show: false`). The window 
 - **Time limit.** A server does one start or one call at a time, and the others wait. Each one has 10 seconds from the beginning of its turn. The limit covers all of the turn: the start of the page and the program when the server does not run, and the tool. The wait for the turn does not count.
 - **Memory limit.** A server whose process holds more than 512 MB ends.
 - **End and restart.** At a limit, the app ends the window and its process. The call that runs fails with the reason. The next call starts the program again with empty memory. A program that fails its first start leaves its id free, so a corrected program can use the same id.
-- **Watchdog.** A thread beside the main thread ends the processes of all servers in two cases: the main process grew by 256 MB within 10 seconds, or the main thread did not turn for 5 seconds.
+- **Watchdog.** A thread beside the main thread ends the processes of all servers in two cases: the main process grew by 256 MB within 10 seconds, or the main thread did not turn for 5 seconds. A server that starts after that counts the growth from zero, because the main process can hold the memory for longer.
 
 The code is `server-runtime.ts`, `server-page.js` (in the page), `server-worker.js` (the kit), `server-watchdog.ts` and `server-watchdog-thread.ts` in `apps/desktop/src/main`. The network wall is the one of milestone 1: `lockDownSession` and `lockDownWebContents` in `network-lockdown.ts`.
 
@@ -137,7 +137,7 @@ Second round, inside one hidden window for each server. The table of ways above 
 - **The program in a sandboxed child frame.** The title and the window moves do no harm there. 21 loops still harm the app, among them console messages, `Blob`, popups, form submits and reloads. The kit cannot remove all of these: a script cannot delete `document` and `location` from a frame, and a loop over `location.reload()` alone harms the app.
 - **The program in a Worker.** 10 loops harm the app, and each of them needs a global or an event that the kit can take away. That is the chosen form.
 
-The code of the forms that lost is on the branch `prototype/server-runtime-forms`, commit `494c6dca355b`. That branch does not merge.
+The code of the forms that lost is on the branch `prototype/server-runtime-forms`, commit `494c6dca355b`. That branch does not merge. Its watchdog lacks one later fix: it can also end a server that starts within 10 seconds after the others ended.
 
 ## Evidence for each condition
 
@@ -146,10 +146,10 @@ The tests are in `apps/desktop/e2e` and start the built app. `servers.spec.ts` h
 | Condition | Result | Evidence |
 |---|---|---|
 | 1. A call from the main process, with no artifact open | Met | "the main process calls a tool of a server that the user does not see, while no artifact is open": the tool `add` answers `{ count: 2 }`, then `{ count: 5 }`. |
-| 2. A call within 1 second after 10 minutes in the background | Met on CI. On our Mac: condition 2 not measured for the final form, needs an unlocked screen | Real wait of 600,009 ms on the CI machine: the first call took 8.6 ms, and the slowest of 20 calls took 669 ms. See the next section. |
+| 2. A call within 1 second after 10 minutes in the background | Met | Real wait of 600,009 ms on the CI machine: the first call took 8.6 ms, and the slowest of 20 calls took 669 ms. See the next section. |
 | 3. 14 ways to make a connection | Met | "a server reaches no network destination in the 14 ways of the artifact test": the program finds none of the 14 names. The same 14 ways in the page around the program reach nothing either. The HTTP listener got only `GET /control`, the UDP listener got only `control`, and the network log holds no name lookup. |
 | 4. No token, no Node.js, Electron or app API | Met | "a server reads no token and gets no API of Node.js, Electron or the app page", with a connected server that issued tokens and a gateway endpoint in use. "a program gets the language, timers and nothing else of a Worker" compares the full list of names. "the app API refuses the page of a server and sends it nothing" gives the page the IPC of Electron on purpose, and the app still refuses. |
-| 5. Endless loop | Met | "an endless loop fails the call within the time limit, the window stays usable, and the next call succeeds". 26 tests, each with a loop that harmed or could harm the app in another form. Two tests for the watchdog and one for the memory limit. The table of ways has all 96 loops. |
+| 5. Endless loop | Met | "an endless loop fails the call within the time limit, the window stays usable, and the next call succeeds". 26 tests, each with a loop that harmed or could harm the app in another form. Three tests for the watchdog and one for the memory limit. The table of ways has all 96 loops. |
 | 6. Two servers | Met | "a server cannot read the data of another server": a program finds no storage and no channel, and its memory is its own. "two servers share no process and no session". |
 | 7. Reload of the app page | Met | "a server keeps its memory when the app page reloads": the counter goes on from 7 to 8. |
 
@@ -166,6 +166,7 @@ The run uses two servers. One is as the app starts it. The window of the other o
 | CI | on | 15,006 ms | 170 ms | 614.8 ms | 669 ms |
 | CI | off | 15,004 ms | 142 ms | 676.1 ms | 162.8 ms |
 | Our Mac, screen unlocked | off | 15,002 ms | 1,902 ms | 138.3 ms | 1,919.9 ms |
+| Our Mac, screen unlocked | on | 15,001 ms | 1,051 ms | 120.5 ms | 122.1 ms |
 
 Each run waited 10 minutes. The two columns on the right show the slowest of 10 calls after the wait.
 
@@ -173,7 +174,7 @@ Each run waited 10 minutes. The two columns on the right show the slowest of 10 
 - **CI does not show all.** The Worker of the control page was not slow there. On our Mac it was. So a run on CI cannot show that the setting `backgroundThrottling: false` works.
 - **The setting is necessary.** The CI numbers made us remove it for a time. On our Mac, ten timers then took up to 1,919.9 ms in the server whose window was shown once, and the test failed. The setting is back.
 - **A server as the app starts it was fast on our Mac also without the setting.** The app never shows the window of a server, so the setting protects against a later change.
-- **One run is missing.** The run of 10 minutes on our Mac with the setting on is not measured for the final form: it needs an unlocked screen, and the screen locked before we could repeat it. "How to repeat" has the command.
+- **With the setting the condition is met on our Mac too.** The slowest of 20 calls after the wait took 122.1 ms.
 
 The kept test waits 15 seconds. The control page is already slow after that time.
 
@@ -239,6 +240,7 @@ The raw results are in `docs/decisions/server-runtime/results/`:
 | `floods-chosen-form.jsonl` | The 96 loops in the chosen form |
 | `background-10-minutes-ci.json` | Condition 2 for the chosen form, on CI |
 | `background-10-minutes-ci-without-setting.json`, `background-10-minutes-mac-without-setting.json` | The same without `backgroundThrottling: false`, on CI and on our Mac |
+| `background-10-minutes-mac.json` | Condition 2 for the chosen form, on our Mac |
 | `reach.json` | The calls of each function that a program can reach in the chosen form |
 | `measure.jsonl` | Start time and memory of the chosen form |
 | `compare-forms.jsonl`, `compare-forms-locked-screen.jsonl` | The first round of the comparison |

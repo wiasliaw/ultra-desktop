@@ -110,6 +110,22 @@ test('the watchdog ends a server that fills the memory of the main process', asy
   expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
 })
 
+test('a server that starts after the watchdog ended the others stays, while the main process still holds the memory', async ({ electronApp, window }) => {
+  const servers = serversOf(electronApp)
+  await expect(window.getByRole('main')).toBeVisible()
+  await servers.start('counter', COUNTER_SERVER)
+  const [server] = await serverWindows(electronApp)
+  // The watchdog compares with the memory that it saw before.
+  await new Promise((resolve) => setTimeout(resolve, 1_000))
+  await electronApp.evaluate(() => {
+    Object.assign(globalThis, { held: Buffer.alloc(400 * 1024 * 1024, 1) })
+  })
+  await expect.poll(async () => (await serverWindows(electronApp)).map(({ pid }) => pid)).not.toContain(server!.pid)
+  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
+  await new Promise((resolve) => setTimeout(resolve, 1_000))
+  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 2 } })
+})
+
 test('the watchdog ends a server while the main thread is blocked', async ({ electronApp, window }) => {
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
