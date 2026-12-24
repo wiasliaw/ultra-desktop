@@ -119,11 +119,14 @@ function openServerSession(id: string): Pick<Server, 'session' | 'sessionLocked'
 }
 
 // The page only starts a Worker. The program runs in the Worker, where no
-// document and no window exists: see server-worker.js. Chromium slows the timers
-// of a hidden page down, but not the timers of its Worker. A view without a
-// window does not work here: its process runs at background priority.
+// document and no window exists: see server-worker.js. Chromium counts the page
+// of a window that was never shown as visible, and runs its process at full
+// speed. The throttling setting keeps that speed when something shows and hides
+// the window. The Mac machines of CI do not show the difference, a real Mac does.
+// A view without a window does not work here: its process runs at background
+// priority.
 function openPage(server: Server, watchdog: ServerWatchdog): Page {
-  const window = new BrowserWindow({ show: false, webPreferences: { session: server.session } })
+  const window = new BrowserWindow({ show: false, webPreferences: { session: server.session, backgroundThrottling: false } })
   const { webContents } = window
   lockDownWebContents(webContents, undefined)
 

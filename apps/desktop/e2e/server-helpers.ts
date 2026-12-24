@@ -53,15 +53,17 @@ export const inServerPage = (app: ElectronApplication, script: string): Promise<
     script
   )
 
-/** Ends the app when its processes hold more than 2 GB, so a broken protection does not take the memory of the machine. */
-export function limitAppMemory(app: ElectronApplication): () => void {
-  const pid = app.process().pid!
+/** Ends the app when its processes hold more than 2 GB, and after 60 seconds, so a broken protection does not take the memory of the machine. */
+export function limitAppMemory(app: ElectronApplication): void {
+  const main = app.process()
+  const began = Date.now()
   const timer = setInterval(() => {
     const processes = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
-    const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([own, parent]) => own === pid || parent === pid)
-    if (ofApp.reduce((sum, [, , kb]) => sum + kb!, 0) > 2 * 1024 * 1024) app.process().kill('SIGKILL')
+    const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, parent]) => pid === main.pid || parent === main.pid)
+    const mb = ofApp.reduce((sum, [, , kb]) => sum + kb! / 1024, 0)
+    if (mb > 2048 || Date.now() - began > 60_000) main.kill('SIGKILL')
   }, 200)
-  return () => clearInterval(timer)
+  main.once('exit', () => clearInterval(timer))
 }
 
 /** A process that was killed stays in the list as a zombie (state Z) until its parent, the main process, has time for it. */

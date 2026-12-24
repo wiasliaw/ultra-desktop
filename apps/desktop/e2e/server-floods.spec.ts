@@ -8,11 +8,7 @@ import { COUNTER_SERVER, inServerPage, limitAppMemory, processRuns, serversOf, s
 // the loops that did this and the memory that each one took.
 test.use({ claude: readyClaude })
 
-let stopLimit: () => void
-test.beforeEach(({ electronApp }) => {
-  stopLimit = limitAppMemory(electronApp)
-})
-test.afterEach(() => stopLimit())
+test.beforeEach(({ electronApp }) => limitAppMemory(electronApp))
 
 const mainProcessMb = (app: ElectronApplication) => app.evaluate(() => process.memoryUsage.rss() / 1024 / 1024)
 
