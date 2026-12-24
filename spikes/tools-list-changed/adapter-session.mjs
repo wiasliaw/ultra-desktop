@@ -19,6 +19,11 @@ export async function withAdapterSession({ claude, home, cwd, mcpServers, stderr
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
   });
+  const stopOnInterrupt = () => {
+    process.kill(-adapter.pid, "SIGTERM");
+    process.exit(130);
+  };
+  process.once("SIGINT", stopOnInterrupt);
   const stderr = [];
   adapter.stderr.on("data", (chunk) => stderr.push(chunk));
   const client = acp
@@ -35,6 +40,7 @@ export async function withAdapterSession({ claude, home, cwd, mcpServers, stderr
       await run({ resumeWith: (servers) => agent.request(acp.methods.agent.session.resume, { sessionId, ...setup({ cwd, mcpServers: servers }) }) });
     });
   } finally {
+    process.off("SIGINT", stopOnInterrupt);
     if (adapter.exitCode === null && adapter.signalCode === null) {
       const exited = once(adapter, "exit");
       process.kill(-adapter.pid, "SIGTERM");

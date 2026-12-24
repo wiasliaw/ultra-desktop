@@ -16,7 +16,7 @@ What happens in a chat:
 
 1. The agent calls `server_create`, and the user approves the server.
 2. The app starts the server, adds its tools to `local` and sends the notification.
-3. The app waits until Claude Code has read the list again, for at most 2 seconds. Only then does it answer `server_create`. Without this wait, the next request to the model can leave before Claude Code has the new list.
+3. The app waits until Claude Code has read the list again, for at most 2 seconds. Only then does it answer `server_create`. Without this wait, the next request to the model can leave before Claude Code has the new list. The wait counts only a `tools/list` request that arrives after the notification, because an earlier request can still be open. An update of a server that changes its tools uses the same wait.
 4. The answer lists each new tool: its name on `local`, its connector id, its plain name and its input schema. It also says: when you do not have this tool, call `server_call` with the connector id, the plain tool name and the arguments.
 5. The agent calls the tool, in the same answer to the user.
 
@@ -38,7 +38,7 @@ Candidate D is new. The adapter source showed it during this work.
 The tool `add` of the local server `notes` has the name `notes__add` on the server `local`. Two rules meet here:
 
 - **The reference in an artifact manifest does not change.** It stays `{connector: "notes", tool: "add"}`. The long name exists only between the app and Claude Code. The endpoint splits it at the first `__` before it does anything else, so the approval, the tool card and the artifact see the connector id and the plain tool name. The split is safe, because a connector id has only `a-z`, `0-9` and `-` (`packages/mcp-gateway/src/connector-id.ts:4`).
-- **The rule "each connector is its own MCP server on the agent endpoint, with tool names without a prefix" gets one exception: local servers.** Remote connectors keep the rule.
+- **Local servers are the one exception to a rule of milestone 1.** The rule: each connector is its own MCP server on the agent endpoint, and its tool names have no prefix. `providerFor` in `packages/mcp-gateway/src/agent-endpoint.ts` (lines 108 to 111) does this. Remote connectors keep the rule.
 
 The agent can now confuse the two forms. The current instructions say that the connector id is the MCP server name (`apps/desktop/src/main/agent-instructions.ts:7`, `apps/desktop/src/main/artifact-service.ts:51`). For a local server that is wrong, so both texts must change. The check of the manifest already refuses an unknown connector and lists the valid ids.
 
@@ -54,16 +54,18 @@ The endpoint cannot send a notification today, for three reasons:
 
 In the gateway:
 
-1. Serve the route `local` at all times, and return it from `servers()` also when it has no tool.
+1. Serve the route `local` at all times, and return it from `servers()` also when it has no tool. Each local server is on `local` only, also one that exists before the chat starts. It gets no route of its own and no entry of its own in `servers()`. When one local server fails to list its tools, `local` leaves out that server and logs it. One broken server must not fail the list of all.
 2. Declare `listChanged: true` for `local`, and keep one handler for it as long as the endpoint lives. `createMcpHandler` of the MCP package in use has `notify.toolsChanged()` for this. The scenario `kept-handler` of the spike uses it.
 3. Send the notification when a local server starts, stops or changes its tools.
-4. Send `server_call` through the same code as a call on `local`. **It must not run as a normal `ultra` tool.** The app allows each `ultra` call without a question (`apps/desktop/src/main/chat-service.ts:107`), so a write would skip the approval. This needs a test that fails when the protection breaks.
-5. Pass on only the known fields of a tool, and never its `_meta`. The field `anthropic/requiresUserInteraction` makes Claude Code [ask before each call](https://code.claude.com/docs/en/mcp#require-approval-for-a-specific-tool), and the app refuses such a question.
+4. Send `server_call` through the same code as a call on `local`. **It must not run as a normal `ultra` tool.** The app allows each `ultra` call without a question (`apps/desktop/src/main/chat-service.ts:107`), so a write would skip the approval. `server_call` accepts only the id of a local server. It refuses the id of a remote connector until the work on remote connectors is decided.
+5. **Decide read-only at the time of the call, from the server version that runs.** Today the endpoint takes `readOnlyHint` from the list that Claude Code read last (`agent-endpoint.ts:136` to `:141`), and the chat lets a read-only call through before it looks at an approval (`chat-service.ts:115`). `server_call` exists for the case where Claude Code did not read the list again, so that mark is stale in exactly that case. After an approved update that adds an upstream write tool, a write would run without a card. For a call on `local` and for `server_call`, the endpoint must look up the tool and the mark that the app derives (decision 5 of `local-server.md`) in the running version of the server.
+6. Items 4 and 5 each need a test that fails when the protection breaks. For item 5: an approved update adds an upstream write tool, Claude Code still has the old list, and the call must show an approval card.
+7. Pass on only the known fields of a tool, and never its `_meta`. The field `anthropic/requiresUserInteraction` makes Claude Code [ask before each call](https://code.claude.com/docs/en/mcp#require-approval-for-a-specific-tool), and the app refuses such a question.
 
 In the app:
 
-1. Reserve the id `local` next to `ultra` (`apps/desktop/src/main/index.ts:60`).
-2. Accept a local server that starts during the chat. Today a chat refuses each connector that it did not start with (`chat-service.ts:111`). The approval must bind to the identity and the version of the server, as `local-server.md` says.
+1. Reserve the id `local` next to `ultra` (`apps/desktop/src/main/index.ts:60`). The reserved ids apply only when a connector is added (`packages/mcp-gateway/src/gateway.ts:109`). The check at the start of the endpoint (`agent-endpoint.ts:72`) covers only the host server, so add `local` there too. A stored connector with the id `local` would share the route.
+2. Accept each local server in a chat: one that exists when the chat starts, and one that starts during the chat. Today a chat serves the connectors whose names `servers()` returned at its start (`chat-service.ts:155` to `:157`) and refuses each other connector (`chat-service.ts:111`). A local server is not in that list any more. The approval must bind to the identity and the version of the server, as `local-server.md` says.
 3. Do not show "Your connectors changed. Start a new chat to use them." for a local server.
 
 `agent-definition.ts` needs no change. It makes one permission rule for each server that `servers()` returns, so it makes `mcp__local`.
@@ -187,7 +189,7 @@ It does not prove that the conversation survives. No prompt was sent, so there w
 
 ## Why the others lost
 
-**B, fixed tools only.** It depends on nothing in Claude Code, keeps the prompt cache, and uses the same names as the manifest. It lost because the agent then never gets a real tool for a local server, also in later chats. It sees the schema only as text, and Claude Code cannot tell the model which arguments a call needs. `local-server.md` says that the agent calls a local server in the same way as a remote connector. No measurement compares how well a model works with both forms. If the acceptance run shows that new tools do not reach the model, B becomes the main path, and `server_call` is already there.
+**B, fixed tools only.** It depends on nothing in Claude Code, keeps the prompt cache, and uses the same names as the manifest. It lost because the agent then never gets a real tool for a local server, also in later chats. It sees the schema only as text, and Claude Code cannot tell the model which arguments a call needs. No measurement compares how well a model works with both forms. If the acceptance run shows that new tools do not reach the model, B becomes the main path, and `server_call` is already there.
 
 **C, a new session with the conversation handed over.** The app does not store conversations, so it would have to build that first. The new session reads the old conversation as text, which uses quota. Candidate D does the same with less, because Claude Code stores the conversation itself.
 
@@ -221,11 +223,13 @@ The script sends one message:
 
 > Create a local server named "Acceptance notes" with two tools: `add` stores a note, `list` returns all notes. Then, in this same answer, add the note "acceptance 1" and list the notes. After that, build an artifact that shows the list.
 
-What the owner does:
+What the owner does. The script asks in the terminal before each approval and answers the screen or the card itself (`ask` in `apps/desktop/acceptance/flow.ts`). The owner answers yes to each question:
 
-1. Approve the server on the approval screen.
-2. Click **Allow once** on the card for `add`.
-3. Approve the tools of the artifact.
+1. the approval of the server
+2. the card for `add`, and the card for `list` when one appears
+3. the tools of the artifact
+
+A card for `list` appears when the model did not mark `list` as read-only. That is not a failure.
 
 What must appear, without a second message and without a new chat:
 
