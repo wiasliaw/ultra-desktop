@@ -2,37 +2,49 @@ import { BrowserWindow, session, type Session } from 'electron'
 import { z } from 'zod'
 import { lockDownSession, lockDownWebContents } from './network-lockdown'
 import { SERVER_CSP, SERVER_PAGE_URL, SERVER_SCHEME } from './server-document'
-import kitJs from './server-kit.js?raw'
+import pageKitJs from './server-page.js?raw'
+import { createServerWatchdog, type ServerWatchdog } from './server-watchdog'
+import workerKitJs from './server-worker.js?raw'
 
 const TIME_LIMIT_SECONDS = 10
+const MAX_ANSWER_LENGTH = 5_000_000
 
-/** What the kit in the page answers. The program can replace the kit, so nothing in an answer is trusted. */
+/** What the page answers. The process of the page also runs the program, so nothing in an answer is trusted. */
 const Answer = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), json: z.string().optional() }),
   z.object({ ok: z.literal(false), message: z.string() })
 ])
+type Answer = z.infer<typeof Answer>
 
 interface Failure {
   readonly ok: false
   readonly message: string
 }
 
+interface ToolCall {
+  readonly tool: string
+  /** JSON. */
+  readonly args: string
+}
+
 interface Page {
-  /** Settles when the program ran once and its tools exist. */
-  readonly ready: Promise<void>
+  /** The answer of the program after it ran once. Its tools exist when the answer is ok. */
+  readonly loaded: Promise<Answer>
+  call(request: ToolCall): Promise<Answer>
   /** Rejects with the reason when the page ends. */
   readonly ended: Promise<never>
-  /** Runs a script in the page. Ends the page when the script does not settle within the time limit. */
-  run(script: string): Promise<z.infer<typeof Answer>>
   /** The first reason counts. */
   end(reason: string): void
 }
 
 interface Server {
+  readonly id: string
   readonly code: string
   readonly session: Session
   readonly sessionLocked: Promise<void>
   page?: Page
+  /** Settles when the last start or call so far is over. */
+  turn: Promise<unknown>
 }
 
 export interface ServerRuntime {
@@ -44,39 +56,56 @@ export interface ServerRuntime {
 
 export function createServerRuntime(): ServerRuntime {
   const servers = new Map<string, Server>()
+  const watchdog = createServerWatchdog()
 
-  // The kit answers for each error of a tool. A page that gives no answer is
-  // broken, so it ends and the next call opens a new one.
-  async function withPage<T>(server: Server, work: (page: Page) => Promise<T>): Promise<T | Failure> {
-    const page = (server.page ??= openPage(server))
-    try {
-      await page.ready
-      return await work(page)
-    } catch {
-      page.end('The server stopped.')
-      return page.ended.catch((reason: Error) => ({ ok: false, message: reason.message }))
-    }
+  // A server does one thing at a time, so a call that waits for another one does
+  // not use up its own time. One limit covers the whole turn: the start of the
+  // page and the program, when the server does not run, and the tool.
+  function takeTurn(server: Server, request?: ToolCall): Promise<Answer> {
+    const turn = server.turn.then(async (): Promise<Answer> => {
+      if (servers.get(server.id) !== server) return noServer(server.id)
+      const page = (server.page ??= openPage(server, watchdog))
+      const timer = setTimeout(() => page.end(`The server did not answer within ${TIME_LIMIT_SECONDS} seconds.`), TIME_LIMIT_SECONDS * 1000)
+      try {
+        const loaded = await page.loaded
+        if (!loaded.ok) page.end(loaded.message)
+        return loaded.ok && request ? await page.call(request) : loaded
+      } catch {
+        // The page ended, or it broke and gave no valid answer.
+        page.end('The server stopped.')
+        return page.ended.catch((reason: Error) => ({ ok: false, message: reason.message }))
+      } finally {
+        clearTimeout(timer)
+      }
+    })
+    server.turn = turn
+    return turn
   }
 
   return {
     async start(id, code) {
       if (servers.has(id)) return { ok: false, message: `The server ${id} already exists.` }
-      const server: Server = { code, ...openServerSession(id) }
+      const server: Server = { id, code, ...openServerSession(id), turn: Promise.resolve() }
       servers.set(id, server)
-      return withPage(server, async () => ({ ok: true }))
+      const started = await takeTurn(server)
+      if (started.ok) return { ok: true }
+      // A corrected program can start with the same id.
+      servers.delete(id)
+      server.session.protocol.unhandle(SERVER_SCHEME)
+      return started
     },
 
     async call(id, tool, args) {
       const server = servers.get(id)
-      if (!server) return { ok: false, message: `No server has the id ${id}.` }
-      return withPage(server, async (page) => {
-        const answer = await page.run(`ultra.runTool(${JSON.stringify(tool)}, ${JSON.stringify(JSON.stringify(args))})`)
-        if (!answer.ok) return answer
-        return { ok: true, value: answer.json === undefined ? undefined : (JSON.parse(answer.json) as unknown) }
-      })
+      if (!server) return noServer(id)
+      const answer = await takeTurn(server, { tool, args: JSON.stringify(args) })
+      if (!answer.ok) return answer
+      return { ok: true, value: answer.json === undefined ? undefined : (JSON.parse(answer.json) as unknown) }
     }
   }
 }
+
+const noServer = (id: string): Failure => ({ ok: false, message: `No server has the id ${id}.` })
 
 // Each server has a session of its own, in memory. Two servers share no
 // process and no storage, and no server is in the session of the app window.
@@ -93,16 +122,18 @@ function openServerSession(id: string): Pick<Server, 'session' | 'sessionLocked'
 // runs it at full speed. The throttling setting keeps that speed when
 // something shows and hides the window. A view without a window does not work
 // here: its process runs at background priority.
-function openPage(server: Server): Page {
+function openPage(server: Server, watchdog: ServerWatchdog): Page {
   const window = new BrowserWindow({ show: false, webPreferences: { session: server.session, backgroundThrottling: false } })
   const { webContents } = window
   lockDownWebContents(webContents, undefined)
 
+  let stopWatching: (() => void) | undefined
   let reject: (reason: Error) => void
   const ended = new Promise<never>((_resolve, rejectEnded) => (reject = rejectEnded))
   ended.catch(() => undefined)
   const end = (reason: string) => {
     reject(new Error(reason))
+    stopWatching?.()
     if (server.page === page) server.page = undefined
     // This also ends the process of a program in an endless loop.
     window.destroy()
@@ -110,29 +141,16 @@ function openPage(server: Server): Page {
   webContents.once('render-process-gone', () => end('The server stopped.'))
   window.once('closed', () => end('The server stopped.'))
 
-  const withinLimit = async <T>(work: () => Promise<T>): Promise<T> => {
-    if (window.isDestroyed()) return ended
-    const timer = setTimeout(() => end(`The server did not answer within ${TIME_LIMIT_SECONDS} seconds.`), TIME_LIMIT_SECONDS * 1000)
-    try {
-      return await Promise.race([work(), ended])
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-  const evaluate = (script: string) => withinLimit<unknown>(() => webContents.executeJavaScript(script))
-  const run = async (script: string) => Answer.parse(await evaluate(script))
+  const untilEnd = <T>(work: Promise<T>): Promise<T> => Promise.race([work, ended])
+  const ask = async (request: string | ToolCall) => Answer.parse(await untilEnd(webContents.executeJavaScript(`ask(${JSON.stringify(request)})`)))
 
   const load = async () => {
-    await server.sessionLocked
-    await withinLimit(() => window.loadURL(SERVER_PAGE_URL))
-    await evaluate(kitJs)
-    // The kit records why a program does not run, with the line. The rejection has no detail.
-    await evaluate(`${server.code}\n;undefined`).catch(() => undefined)
-    const loaded = await run('ultra.loadResult()')
-    if (loaded.ok) return
-    end(loaded.message)
-    await ended
+    await untilEnd(server.sessionLocked)
+    await untilEnd(window.loadURL(SERVER_PAGE_URL))
+    stopWatching = watchdog.watch(webContents.getOSProcessId(), end)
+    await untilEnd(webContents.executeJavaScript(`(${pageKitJs})(${JSON.stringify(workerKitJs)}, ${MAX_ANSWER_LENGTH})`))
+    return ask(server.code)
   }
-  const page: Page = { ready: load(), ended, run, end }
+  const page: Page = { loaded: load(), call: ask, ended, end }
   return page
 }

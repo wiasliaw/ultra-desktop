@@ -10,8 +10,8 @@ interface TimedCall {
 /** The calls of each server, by tool. */
 type Calls = Record<string, Record<string, TimedCall[]>>
 interface BackgroundRun {
-  /** An ordinary hidden page needed more than 1 second for the same ten timers. */
-  controlIsThrottled: boolean
+  /** The milliseconds that the same ten timers took in an ordinary hidden page, and in a Worker of it. 15,000 is the end of the wait. */
+  control10Timers: { page: number; worker: number }
   waitedMs: number
   window: { atStart: unknown; atEnd: unknown }
   before: Calls
@@ -51,5 +51,8 @@ test('a call returns within 1 second after the app was minimized and without foc
       }
     }
   }
-  test.skip(!run.controlIsThrottled, 'The system throttles no hidden page now, so this run cannot show that a server escapes it. A locked screen does this.')
+  const controlIsThrottled = run.control10Timers.page > 1_000
+  // Nothing else guards the throttling setting, so a run on CI must not skip.
+  if (process.env.CI) expect(controlIsThrottled, 'The system throttled no hidden page.').toBe(true)
+  test.skip(!controlIsThrottled, 'The system throttles no hidden page now, so this run cannot show that a server escapes it. A locked screen does this.')
 })

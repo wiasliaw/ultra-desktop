@@ -42,9 +42,17 @@ async function run() {
   // hidden, and only that page depends on the throttling setting.
   await servers.start('hidden-again', PROGRAM)
   const [hiddenAgain] = BrowserWindow.getAllWindows().filter((candidate) => candidate !== window).sort((a, b) => b.id - a.id)
-  // The control is a page of the same kind that keeps the default setting.
+  // The controls are a page of the same kind that keeps the default setting, and a Worker in it.
   const control = new BrowserWindow({ show: false })
   await control.loadURL('data:text/html,control')
+  const inControlPage = () => control.webContents.executeJavaScript(`(${TEN_TIMERS})()`)
+  const inControlWorker = () =>
+    control.webContents.executeJavaScript(`new Promise((resolve) => {
+      globalThis.worker ??= new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`onmessage = () => (${TEN_TIMERS})().then(postMessage)`)}])))
+      worker.onmessage = resolve
+      worker.postMessage('start')
+    }).then(() => 0)`)
+  await inControlWorker()
   for (const shown of [hiddenAgain, control]) {
     shown.showInactive()
     await pause(300)
@@ -61,8 +69,13 @@ async function run() {
   await pause(Number(process.env.BACKGROUND_WAIT_MS))
   const waitedMs = Math.round(performance.now() - waitBegan)
   const after = { plain: await measure('plain'), 'hidden-again': await measure('hidden-again') }
-  const controlIsThrottled = await Promise.race([control.webContents.executeJavaScript(`(${TEN_TIMERS})()`).then(() => false), pause(1_000).then(() => true)])
-  return { controlIsThrottled, waitedMs, window: { atStart, atEnd: state() }, before, after }
+  const msOf = async (work) => {
+    const began = performance.now()
+    await Promise.race([work(), pause(15_000)])
+    return Math.round(performance.now() - began)
+  }
+  const control10Timers = { worker: await msOf(inControlWorker), page: await msOf(inControlPage) }
+  return { control10Timers, waitedMs, window: { atStart, atEnd: state() }, before, after }
 }
 
 run()

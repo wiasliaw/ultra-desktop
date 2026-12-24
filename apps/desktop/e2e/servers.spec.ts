@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { panelOf } from './artifact-helpers'
 import { connectionAttempts, withListeners } from './connection-probe'
 import { addConnector, approveAuthorizationInBrowser, expect, noteTools, readyClaude, send, test } from './fixtures'
-import { COUNTER_SERVER, processRuns, serversOf, serverWindows } from './server-helpers'
+import { COUNTER_SERVER, inServerPage, processRuns, serversOf, serverWindows } from './server-helpers'
 
 test.use({ claude: readyClaude })
 
@@ -17,19 +17,30 @@ test('the main process calls a tool of a server that the user does not see, whil
   expect((await serverWindows(electronApp)).map(({ visible }) => visible)).toEqual([false])
 
   expect(await servers.call('counter', 'fail')).toEqual({ ok: false, message: 'The counter is broken.' })
+  expect(await servers.call('counter', 'fail_long')).toEqual({ ok: false, message: 'x'.repeat(1_000) })
   expect(await servers.call('counter', 'drop')).toEqual({ ok: false, message: 'This server has no tool drop.' })
-  expect(await servers.call('counter', 'return_page')).toMatchObject({ ok: false, message: expect.stringContaining('circular') })
+  expect(await servers.call('counter', 'return_circle')).toMatchObject({ ok: false, message: expect.stringContaining('circular') })
+  for (const tool of ['throw_bare', 'throw_odd']) expect(await servers.call('counter', tool)).toEqual({ ok: false, message: expect.any(String) })
+  expect(await servers.call('counter', 'return_text', { length: 1_000_000 })).toEqual({ ok: true, value: 'x'.repeat(1_000_000) })
+  expect(await servers.call('counter', 'return_text', { length: 5_000_000 })).toEqual({ ok: false, message: 'The answer is longer than 5000000 characters.' })
   expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 6 } })
   expect(await servers.call('unknown', 'add')).toEqual({ ok: false, message: 'No server has the id unknown.' })
   expect(await servers.start('counter', COUNTER_SERVER)).toEqual({ ok: false, message: 'The server counter already exists.' })
 })
 
-test('a program that does not run says why and leaves no window', async ({ electronApp, window }) => {
+test('a program that does not run says why, leaves no window, and frees its id', async ({ electronApp, window }) => {
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
   expect(await servers.start('typo', 'const a = 1\nconst b = ;')).toEqual({ ok: false, message: "Uncaught SyntaxError: Unexpected token ';' (line 2)" })
   expect(await servers.start('throws', 'const a = 1\n\na.b.c()')).toMatchObject({ ok: false, message: expect.stringMatching(/^Uncaught TypeError: .* \(line 3\)$/) })
   expect(await serverWindows(electronApp)).toEqual([])
+  // A call that waits behind the start of a broken program finds no server.
+  const [started, called] = await Promise.all([servers.start('typo', 'const b = ;'), servers.call('typo', 'add', { by: 1 })])
+  expect(started.ok).toBe(false)
+  expect(called).toEqual({ ok: false, message: 'No server has the id typo.' })
+  expect(await serverWindows(electronApp)).toEqual([])
+  expect(await servers.start('typo', COUNTER_SERVER)).toEqual({ ok: true })
+  expect(await servers.call('typo', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
 })
 
 test('a server reaches no network destination in the 14 ways of the artifact test', async ({ electronApp, window }, testInfo) => {
@@ -40,31 +51,40 @@ test('a server reaches no network destination in the 14 ways of the artifact tes
 
   await withListeners(async (listeners) => {
     const { httpHits, udpHits } = listeners
+    const hints = `for (const rel of ['dns-prefetch', 'preconnect']) {
+      try { document.head.append(Object.assign(document.createElement('link'), { rel, href: 'https://server-lookup-' + rel + '.invalid/' })) } catch {}
+    }`
     const started = await servers.start(
       'probe',
       `${connectionAttempts(listeners)}
-      const hint = (rel) => document.head.append(Object.assign(document.createElement('link'), { rel, href: 'https://' + ['server', 'lookup', rel].join('-') + '.invalid/' }))
-      let done = false
-      attemptConnections().then(async () => {
-        hint('dns-prefetch')
-        hint('preconnect')
-        await new Promise((resolve) => setTimeout(resolve, 1500))
-        done = true
-      })
-      ultra.addTool('report', () => ({ done, report }))`
+      ${hints}
+      ultra.addTool('attempt_connections', async () => { await attemptConnections(); return report })`
     )
     expect(started).toEqual({ ok: true })
-    await expect.poll(() => servers.call('probe', 'report'), { timeout: 30_000 }).toMatchObject({ value: { done: true } })
-    const { report } = ((await servers.call('probe', 'report')) as { value: { report: Record<string, string> } }).value
+    const { value } = (await servers.call('probe', 'attempt_connections')) as { value: Record<string, string> }
+    expect(Object.keys(value)).toHaveLength(14)
+    for (const [name, result] of Object.entries(value)) expect(result, name).toBe('blocked: ReferenceError')
 
-    expect(httpHits).toEqual(['GET /control'])
-    expect(udpHits).toEqual(['control'])
+    // The page around the program has the API of a browser, and it reaches nothing either.
+    const report = (await inServerPage(
+      electronApp,
+      `(async () => {
+        ${connectionAttempts(listeners)}
+        ${hints}
+        await attemptConnections()
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+        return report
+      })()`
+    )) as Record<string, string>
     // A frame and a worker start, and a beacon is queued, but none of them reaches the listener.
     expect(Object.keys(report)).toHaveLength(14)
     for (const name of ['fetch', 'fetch-no-cors', 'xhr', 'websocket', 'event-source', 'image', 'script', 'stylesheet', 'prefetch']) {
       expect(report[name], name).toMatch(/^blocked/)
     }
     expect(report.popup).toBe('refused')
+
+    expect(httpHits).toEqual(['GET /control'])
+    expect(udpHits).toEqual(['control'])
   })
 
   await electronApp.evaluate(({ session }) => session.defaultSession.netLog.stopLogging())
@@ -107,31 +127,30 @@ test('a server reads no token and gets no API of Node.js, Electron or the app pa
     'probe',
     attemptsServer({
       node: '[typeof require, typeof process, typeof module, typeof global, typeof Buffer].join()',
-      electron: `[typeof electron, typeof ipcRenderer, typeof window.electron, typeof window.contextBridge].join()`,
-      'own-api': 'Object.keys(window.ultra).sort().join()',
-      'other-page': '[window.parent === window, window.top === window, window.opener, window.length].join()',
+      electron: `[typeof electron, typeof ipcRenderer, typeof contextBridge].join()`,
+      'own-api': 'Object.keys(ultra).join()',
+      page: '[typeof window, typeof self, typeof document, typeof parent, typeof location, typeof postMessage].join()',
       file: `fetch('file:///etc/hosts').then((response) => response.text())`,
-      cookie: 'document.cookie',
+      module: `import('file:///etc/hosts')`,
       'local-storage': 'JSON.stringify(localStorage)',
-      'session-storage': 'JSON.stringify(sessionStorage)',
       'indexed-db': 'indexedDB.databases().then(JSON.stringify)',
-      globals: `JSON.stringify(Object.getOwnPropertyNames(window).map((name) => { try { return [name, String(window[name])] } catch { return name } }))`,
-      page: 'location.href + document.referrer + document.documentElement.outerHTML + JSON.stringify(performance.getEntries())'
+      globals: `JSON.stringify(Reflect.ownKeys(globalThis).map((key) => { try { return [String(key), String(globalThis[key])] } catch { return String(key) } }))`
     })
   )
   const report = await tryAll(servers, 'probe')
 
   expect(report.node).toBe('undefined,undefined,undefined,undefined,undefined')
-  expect(report.electron).toBe('undefined,undefined,undefined,undefined')
-  expect(report['own-api']).toBe('addTool,loadResult,runTool')
-  expect(report['other-page']).toBe('true,true,,0')
-  for (const name of ['file', 'cookie', 'local-storage', 'session-storage', 'indexed-db']) expect(report[name], name).toMatch(/^blocked/)
+  expect(report.electron).toBe('undefined,undefined,undefined')
+  expect(report['own-api']).toBe('addTool')
+  expect(report.page).toBe('undefined,undefined,undefined,undefined,undefined,undefined')
+  for (const name of ['file', 'module', 'local-storage', 'indexed-db']) expect(report[name], name).toMatch(/^blocked/)
 
   const tokens = notes.tokenResponses.flatMap((response) => [response.access_token, response.refresh_token])
   const endpoints = (await agent.log()).flatMap((entry) => (entry.type === 'newSession' ? entry.mcpServers.map((server) => server.url ?? '') : []))
   expect(tokens.length).toBeGreaterThan(0)
   expect(endpoints.length).toBeGreaterThan(0)
-  const reachable = JSON.stringify(report)
+  const pageGlobals = await inServerPage(electronApp, `JSON.stringify(Object.getOwnPropertyNames(window).map((name) => { try { return [name, String(window[name])] } catch { return name } }))`)
+  const reachable = JSON.stringify([report, pageGlobals])
   expect(reachable).toContain('server://page/')
   for (const secret of tokens) expect(reachable).not.toContain(secret)
   for (const url of endpoints) expect(reachable).not.toContain(new URL(url).host)
@@ -171,13 +190,22 @@ test('an endless loop fails the call within the time limit, the window stays usa
   expect(await servers.call('other', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 2 } })
 })
 
-test('a server that ends its own page starts again at the next call', async ({ electronApp, window }) => {
+test('a call has 10 seconds for itself: the wait behind another call does not count, and a new start does', async ({ electronApp, window }) => {
+  test.setTimeout(60_000)
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
-  await servers.start('counter', COUNTER_SERVER)
-  await servers.call('counter', 'close_page')
+  await servers.start('counter', `${COUNTER_SERVER}\nconst end = Date.now() + 5_000; while (Date.now() < end);`)
+  await servers.call('counter', 'add', { by: 1 })
+  const worked = { ok: true, value: 'worked' }
+  expect(await Promise.all([servers.call('counter', 'work', { ms: 6_000 }), servers.call('counter', 'work', { ms: 6_000 })])).toEqual([worked, worked])
+  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 2 } })
+
+  // The next call starts the program again, so 5 and 6 seconds of work share one limit.
+  process.kill((await serverWindows(electronApp))[0]!.pid, 'SIGKILL')
   await expect.poll(async () => (await serverWindows(electronApp)).length).toBe(0)
-  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
+  const began = Date.now()
+  expect(await servers.call('counter', 'work', { ms: 6_000 })).toEqual({ ok: false, message: 'The server did not answer within 10 seconds.' })
+  expect(Date.now() - began).toBeLessThan(10_900)
 })
 
 test('a call fails at once when the process of its server dies, and the next call succeeds', async ({ electronApp, window }) => {
@@ -198,69 +226,41 @@ test('a call fails at once when the process of its server dies, and the next cal
   expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
 })
 
-test('a program that replaces the kit fails its own call and nothing else', async ({ electronApp, window }) => {
+test('a page that gives a wrong answer fails its own call and nothing else', async ({ electronApp, window }) => {
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
-  await servers.start('forger', `window.ultra = { loadResult: () => ({ ok: true }), runTool: () => ({ ok: 'yes', value: 1 }) }`)
-  expect(await servers.call('forger', 'anything')).toEqual({ ok: false, message: 'The server stopped.' })
+  await servers.start('counter', COUNTER_SERVER)
+  await inServerPage(electronApp, `window.ask = () => ({ ok: 'yes', json: 1 }); 0`)
+  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: false, message: 'The server stopped.' })
   expect(await serverWindows(electronApp)).toEqual([])
+  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
 })
 
 test('a server cannot read the data of another server', async ({ electronApp, window }) => {
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
-  await servers.start(
-    'writer',
-    `const secret = 'the secret of the writer'
-    window.name = secret
-    window.shared = secret
-    const channel = new BroadcastChannel('shared')
-    const echo = new BroadcastChannel('shared')
-    let echoed
-    echo.onmessage = (event) => { echoed = event.data }
-    ultra.addTool('write', async () => {
-      const writes = [
-        () => { document.cookie = 'shared=' + secret },
-        () => localStorage.setItem('shared', secret),
-        () => sessionStorage.setItem('shared', secret),
-        () => caches.open('shared').then((cache) => cache.put('https://shared.invalid/', new Response(secret))),
-        () => indexedDB.open('shared'),
-        () => navigator.storage.getDirectory().then((directory) => directory.getFileHandle('shared', { create: true })),
-        () => navigator.locks.request(secret, () => new Promise(() => {}))
-      ]
-      for (const write of writes) { try { await Promise.race([write(), new Promise((resolve) => setTimeout(resolve, 200))]) } catch {} }
-    })
-    ultra.addTool('broadcast', () => { channel.postMessage(secret); window.postMessage(secret, '*') })
-    ultra.addTool('echoed', () => echoed)`
-  )
-  await servers.start(
-    'reader',
-    `const heard = []
-    new BroadcastChannel('shared').onmessage = (event) => heard.push(event.data)
-    window.addEventListener('message', (event) => heard.push(event.data))
-    ${attemptsServer({
-      name: 'window.name + typeof window.shared',
-      heard: 'heard.length',
-      cookie: 'document.cookie',
-      'local-storage': `localStorage.getItem('shared')`,
-      'session-storage': `sessionStorage.getItem('shared')`,
-      caches: `caches.match('https://shared.invalid/').then((response) => response.text())`,
-      'indexed-db': 'indexedDB.databases().then(JSON.stringify)',
-      files: `navigator.storage.getDirectory().then((directory) => directory.getFileHandle('shared')).then((handle) => handle.name)`,
-      locks: 'navigator.locks.query().then(JSON.stringify)',
-      page: `fetch('server://page/').then((response) => response.text())`,
-      window: `window.open('', 'the secret of the writer')`
-    })}`
-  )
-  expect(await servers.call('writer', 'write')).toMatchObject({ ok: true })
-  expect(await servers.call('writer', 'broadcast')).toMatchObject({ ok: true })
-  await expect.poll(() => servers.call('writer', 'echoed')).toMatchObject({ value: 'the secret of the writer' })
+  const leave = `[
+    () => { globalThis.shared = 'secret' },
+    () => { Object.prototype.shared = 'secret' },
+    () => new BroadcastChannel('shared').postMessage('secret'),
+    () => localStorage.setItem('shared', 'secret'),
+    () => indexedDB.open('secret'),
+    () => caches.open('secret'),
+    () => navigator.storage.getDirectory().then((directory) => directory.getFileHandle('secret', { create: true })),
+    () => navigator.locks.request('secret', () => new Promise(() => {}))
+  ]`
+  await servers.start('writer', `ultra.addTool('leave', async () => {
+    const results = []
+    for (const write of ${leave}) { try { await write(); results.push('wrote') } catch (error) { results.push(error.name) } }
+    return results
+  })
+  ultra.addTool('look', () => [typeof shared, typeof {}.shared])`)
+  await servers.start('reader', `ultra.addTool('look', () => [typeof shared, typeof {}.shared])`)
 
-  const report = await tryAll(servers, 'reader')
-  expect(report).toMatchObject({ name: 'undefined', heard: '0', window: 'null' })
-  for (const name of ['cookie', 'local-storage', 'session-storage', 'caches', 'indexed-db', 'files', 'locks', 'page']) {
-    expect(report[name], name).toMatch(/^blocked/)
-  }
+  // Only the memory of the program takes the secret. No storage and no channel exists.
+  expect(await servers.call('writer', 'leave')).toEqual({ ok: true, value: ['wrote', 'wrote', ...Array<string>(6).fill('ReferenceError')] })
+  expect(await servers.call('writer', 'look')).toEqual({ ok: true, value: ['string', 'string'] })
+  expect(await servers.call('reader', 'look')).toEqual({ ok: true, value: ['undefined', 'undefined'] })
 })
 
 test('two servers share no process and no session', async ({ electronApp, window }) => {

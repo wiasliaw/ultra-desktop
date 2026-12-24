@@ -1,4 +1,5 @@
 import type { ElectronApplication } from '@playwright/test'
+import { execFileSync, spawnSync } from 'node:child_process'
 
 type Entry = typeof import('../src/main/index')
 
@@ -42,13 +43,31 @@ export const serverWindows = (app: ElectronApplication) =>
       })
   )
 
+/** Runs a script in the page of the only server. The program itself runs in a Worker and cannot reach the page. */
+export const inServerPage = (app: ElectronApplication, script: string): Promise<unknown> =>
+  app.evaluate(
+    ({ BrowserWindow, session }, code) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.session !== session.defaultSession)!
+        .webContents.executeJavaScript(code) as Promise<unknown>,
+    script
+  )
+
+/** Ends the app when its processes hold more than 2 GB, so a broken protection does not take the memory of the machine. */
+export function limitAppMemory(app: ElectronApplication): () => void {
+  const pid = app.process().pid!
+  const timer = setInterval(() => {
+    const processes = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
+    const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([own, parent]) => own === pid || parent === pid)
+    if (ofApp.reduce((sum, [, , kb]) => sum + kb!, 0) > 2 * 1024 * 1024) app.process().kill('SIGKILL')
+  }, 200)
+  return () => clearInterval(timer)
+}
+
+/** A process that was killed stays in the list as a zombie (state Z) until its parent, the main process, has time for it. */
 export const processRuns = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
+  const { stdout } = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' })
+  return stdout.trim() !== '' && !stdout.startsWith('Z')
 }
 
 /** A server that counts in memory and has one tool of each kind that the tests need. */
@@ -56,7 +75,11 @@ export const COUNTER_SERVER = `
 let count = 0
 ultra.addTool('add', ({ by }) => { count += by; return { count } })
 ultra.addTool('fail', () => { throw new Error('The counter is broken.') })
-ultra.addTool('return_page', () => window)
+ultra.addTool('fail_long', () => { throw new Error('x'.repeat(1_000_000)) })
+ultra.addTool('throw_bare', () => { throw Object.create(null) })
+ultra.addTool('throw_odd', () => { throw Object.assign(new Error(), { message: { odd: true } }) })
+ultra.addTool('return_circle', () => { const circle = {}; circle.circle = circle; return circle })
+ultra.addTool('return_text', ({ length }) => 'x'.repeat(length))
 ultra.addTool('loop', () => { for (;;); })
-ultra.addTool('close_page', () => { window.close() })
+ultra.addTool('work', ({ ms }) => { const end = Date.now() + ms; while (Date.now() < end); return 'worked' })
 `
