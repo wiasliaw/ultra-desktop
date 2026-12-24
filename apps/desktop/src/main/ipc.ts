@@ -1,5 +1,5 @@
 import type { AddConnectorError, ConnectError, ConnectorStatus, McpGateway } from '@ultra-desktop/mcp-gateway'
-import { BrowserWindow, clipboard, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, clipboard, ipcMain, session, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import type { ApprovalDecision } from '../shared/chat'
 import { IpcChannel, type ActionResult, type ConnectorView } from '../shared/ultra-api'
 import type { ArtifactService } from './artifact-service'
@@ -16,9 +16,15 @@ const CONNECT_MESSAGES: Record<AddConnectorError, string> = {
   failed: 'The connection failed. Check the URL and try again.'
 }
 
+// The page of a local server is also the top frame of a window. That window has
+// a session of its own, and the app window has the default session.
+function isAppWindow(contents: WebContents): boolean {
+  return contents.session === session.defaultSession
+}
+
 export function broadcast(channel: string, payload: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send(channel, payload)
+    if (!window.isDestroyed() && isAppWindow(window.webContents)) window.webContents.send(channel, payload)
   }
 }
 
@@ -43,7 +49,7 @@ export function registerIpc({
 }): void {
   const handle = <Args extends unknown[], Result>(channel: string, handler: (...args: Args) => Result | Promise<Result>) => {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
-      if (event.senderFrame !== event.sender.mainFrame) throw new Error('This API is only available to the app window')
+      if (event.senderFrame !== event.sender.mainFrame || !isAppWindow(event.sender)) throw new Error('This API is only available to the app window')
       return handler(...(args as Args))
     })
   }
