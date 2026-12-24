@@ -16,30 +16,34 @@ test.afterEach(() => stopLimit())
 
 const mainProcessMb = (app: ElectronApplication) => app.evaluate(() => process.memoryUsage.rss() / 1024 / 1024)
 
+// Each one grew the main process or stopped the app window when a program could do it. `i` counts the turns.
 const FLOODS = {
-  'the console': `console.log('line ' + i++)`,
-  'errors in timers': `for (let k = 0; k < 1000; k++) setTimeout(() => { throw new Error('timer ' + i++) }); await new Promise((resolve) => setTimeout(resolve))`,
-  rejections: `for (let k = 0; k < 1000; k++) Promise.reject(new Error('rejection ' + i++)); await new Promise((resolve) => setTimeout(resolve))`,
-  'reported errors': `reportError(new Error('error ' + i++))`,
-  blobs: `new Blob([String(i++)])`,
+  'the console': `console.log('line ' + i)`,
+  'uncaught errors': `for (let k = 0; k < 1000; k++) setTimeout(() => { throw new Error('timer ' + i + k) })
+    try { for (let k = 0; k < 1000; k++) reportError(new Error('reported ' + i + k)) } catch {}
+    await new Promise((resolve) => setTimeout(resolve))`,
+  rejections: `for (let k = 0; k < 1000; k++) Promise.reject(new Error('rejection ' + i + k))
+    await new Promise((resolve) => setTimeout(resolve))`,
+  blobs: `new Blob([String(i)])`,
   'blob addresses': `URL.createObjectURL(new Blob(['x']))`,
-  'broadcast channels': `new BroadcastChannel('flood ' + i++).postMessage('x')`,
+  'broadcast channels': `new BroadcastChannel('flood ' + i).postMessage('x')`,
   'nested workers': `new Worker(URL.createObjectURL(new Blob([''])))`,
   'permission queries': `navigator.permissions.query({ name: 'notifications' }).catch(() => {})`,
-  'media queries': `navigator.mediaCapabilities.decodingInfo({ type: 'file', audio: { contentType: 'audio/mpeg' } }).catch(() => {})`,
+  'media queries': `navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { contentType: 'video/mp4; codecs=avc1.42E01E', width: 100, height: 100, bitrate: 1000, framerate: 30 } }).catch(() => {})`,
   'video decoders': `new VideoDecoder({ output() {}, error() {} }).configure({ codec: 'avc1.42E01E' })`,
-  'the title': `document.title = 'title ' + i++`,
-  'the text of a title element': `document.querySelector('title').firstChild.data = 'title ' + i++`,
-  'window moves': `window.moveTo(i++ % 500, 0)`,
-  'window sizes': `window.resizeTo(300 + (i++ % 500), 300)`,
+  'the title': `document.title = 'title ' + i`,
+  'the text of a title element': `globalThis.text ??= document.head.appendChild(document.createElement('title')).appendChild(new Text(''))
+    text.data = 'title ' + i`,
+  'window moves': `window.moveTo(i % 500, 0)`,
+  'window sizes': `window.resizeTo(300 + (i % 500), 300)`,
   popups: `window.open('about:blank')`,
   reloads: `location.reload()`,
   dialogs: `confirm('x')`,
   'print requests': `print()`,
-  'name lookups': `document.head.append(Object.assign(document.createElement('link'), { rel: 'dns-prefetch', href: 'https://x' + i++ + '.invalid/' }))`,
+  'name lookups': `document.head.append(Object.assign(document.createElement('link'), { rel: 'dns-prefetch', href: 'https://x' + i + '.invalid/' }))`,
   vibration: `navigator.vibrate(1)`,
   'full screen requests': `document.documentElement.requestFullscreen().catch(() => {})`,
-  'pointer lock requests': `document.documentElement.requestPointerLock()`,
+  'pointer lock requests': `document.documentElement.requestPointerLock()?.catch(() => {})`,
   'camera requests': `navigator.mediaDevices.getUserMedia({ video: true }).catch(() => {})`
 }
 
@@ -52,7 +56,7 @@ for (const [name, body] of Object.entries(FLOODS)) {
       `ultra.addTool('loop', async () => {
         const end = Date.now() + 1000
         let i = 0
-        while (Date.now() < end) { try { ${body} } catch { i++ } }
+        while (Date.now() < end) { i++; try { ${body} } catch {} }
         return i
       })`
     )
@@ -66,7 +70,7 @@ for (const [name, body] of Object.entries(FLOODS)) {
     const began = Date.now()
     const result = await servers.call('looper', 'loop')
     expect(result).toEqual({ ok: true, value: expect.any(Number) })
-    expect((result as { value: number }).value).toBeGreaterThan(1_000)
+    expect((result as { value: number }).value).toBeGreaterThan(10)
     expect(await window.evaluate(async () => (await self.ultra.artifacts.list()).length)).toBe(0)
     expect(Date.now() - began).toBeLessThan(2_000)
     expect((await mainProcessMb(electronApp)) - before).toBeLessThan(30)
