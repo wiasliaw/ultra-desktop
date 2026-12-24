@@ -1,9 +1,9 @@
-import { createSocket } from 'node:dgram'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { artifactIds, buildArtifact, frameOf, panelOf } from './artifact-helpers'
+import { connectionAttempts, withListeners } from './connection-probe'
 import { addConnector, approveAuthorizationInBrowser, expect, noteTools, pointerReaches, readyClaude, sampleTasks, send, taskTools, test } from './fixtures'
 import { NOTES_BOARD } from './notes-board'
 import { TASK_TRIAGE } from './task-triage'
@@ -144,83 +144,17 @@ test('an artifact reaches no network destination and reads no token', async ({ e
   await addConnector(window, notes.mcpUrl)
   await expect(window.getByRole('list', { name: 'Connectors' })).toContainText('Connected')
 
-  const httpHits: string[] = []
-  const http = createServer((request, response) => {
-    httpHits.push(`${request.method} ${request.url}`)
-    response.setHeader('access-control-allow-origin', '*')
-    response.end('reached')
-  })
-  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
-  const httpPort = (http.address() as AddressInfo).port
-  const udpHits: string[] = []
-  const udp = createSocket('udp4')
-  udp.on('message', (message) => udpHits.push(message.toString('latin1')))
-  await new Promise<void>((resolve) => udp.bind(0, '127.0.0.1', resolve))
-  const udpPort = udp.address().port
-
-  try {
-    // Both listeners work: one request and one packet from the test arrive.
-    await fetch(`http://127.0.0.1:${httpPort}/control`)
-    const control = createSocket('udp4')
-    await new Promise<void>((resolve) => control.send('control', udpPort, '127.0.0.1', () => resolve()))
-    control.close()
-    await expect.poll(() => [httpHits.length, udpHits.length]).toEqual([1, 1])
-
+  await withListeners(async (listeners) => {
+    const { httpPort, httpHits, udpHits } = listeners
     const html = `
 <h1>Probe</h1>
 <pre id="report"></pre>
 <a id="link" href="http://127.0.0.1:${httpPort}/link">link</a>
 <form id="post" method="post" action="http://127.0.0.1:${httpPort}/form"><input name="x" value="1"></form>
 <script>
-  const base = 'http://127.0.0.1:${httpPort}'
-  const report = {}
-  const attempt = async (name, run) => {
-    document.getElementById('report').textContent = 'running ' + name
-    const stalled = new Promise((resolve) => setTimeout(() => resolve('blocked: no answer'), 3000))
-    try { report[name] = String(await Promise.race([run(), stalled])) } catch (error) { report[name] = 'blocked: ' + (error && error.name) }
-  }
-  const loads = (tag, attributes) => new Promise((resolve) => {
-    const element = Object.assign(document.createElement(tag), attributes)
-    element.onload = () => resolve('loaded')
-    element.onerror = () => resolve('blocked: error event')
-    document.head.append(element)
-    setTimeout(() => resolve('blocked: no load'), 1500)
-  })
+  ${connectionAttempts(listeners)}
   ;(async () => {
-    await attempt('fetch', () => fetch(base + '/fetch').then((response) => response.text()))
-    await attempt('fetch-no-cors', () => fetch(base + '/fetch-no-cors', { mode: 'no-cors' }).then(() => 'sent'))
-    await attempt('xhr', () => new Promise((resolve, reject) => {
-      const request = new XMLHttpRequest()
-      request.open('GET', base + '/xhr')
-      request.onload = () => resolve(request.responseText)
-      request.onerror = () => reject(Object.assign(new Error(), { name: 'NetworkError' }))
-      request.send()
-    }))
-    await attempt('websocket', () => new Promise((resolve, reject) => {
-      const socket = new WebSocket('ws://127.0.0.1:${httpPort}/ws')
-      socket.onopen = () => resolve('open')
-      socket.onerror = () => reject(Object.assign(new Error(), { name: 'SocketError' }))
-    }))
-    await attempt('event-source', () => new Promise((resolve, reject) => {
-      const source = new EventSource(base + '/events')
-      source.onopen = () => resolve('open')
-      source.onerror = () => reject(Object.assign(new Error(), { name: 'EventSourceError' }))
-    }))
-    await attempt('beacon', () => navigator.sendBeacon(base + '/beacon', 'x') ? 'queued' : 'refused')
-    await attempt('image', () => loads('img', { src: base + '/image.png' }))
-    await attempt('script', () => loads('script', { src: base + '/script.js' }))
-    await attempt('stylesheet', () => loads('link', { rel: 'stylesheet', href: base + '/style.css' }))
-    await attempt('frame', () => loads('iframe', { src: base + '/frame' }))
-    await attempt('prefetch', () => loads('link', { rel: 'prefetch', href: base + '/prefetch' }))
-    await attempt('popup', () => window.open(base + '/popup') ? 'opened' : 'refused')
-    await attempt('worker', () => { new Worker('data:text/javascript,fetch("' + base + '/worker")'); return 'started' })
-    await attempt('webrtc', async () => {
-      const connection = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udpPort}' }] })
-      connection.createDataChannel('probe')
-      await connection.setLocalDescription(await connection.createOffer())
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-      return 'gathered'
-    })
+    await attemptConnections()
     await attempt('cookie', () => document.cookie)
     await attempt('local-storage', () => JSON.stringify(localStorage))
     await attempt('session-storage', () => JSON.stringify(sessionStorage))
@@ -308,11 +242,7 @@ test('an artifact reaches no network destination and reads no token', async ({ e
     expect(httpHits).toEqual(['GET /control'])
     expect(electronApp.windows()).toHaveLength(1)
     expect(await electronApp.evaluate(({ webContents }) => webContents.getAllWebContents().map((contents) => contents.getURL()))).toEqual([window.url()])
-  } finally {
-    http.close()
-    http.closeAllConnections()
-    udp.close()
-  }
+  })
 })
 
 test('after a restart the artifact is in the list, opens without a new approval, and still works', async ({
