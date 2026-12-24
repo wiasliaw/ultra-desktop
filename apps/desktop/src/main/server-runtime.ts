@@ -14,12 +14,13 @@ const Answer = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), json: z.string().optional() }),
   z.object({ ok: z.literal(false), message: z.string() })
 ])
-type Answer = z.infer<typeof Answer>
 
 interface Failure {
   readonly ok: false
   readonly message: string
 }
+
+type Result = { readonly ok: true; readonly value: unknown } | Failure
 
 interface ToolCall {
   readonly tool: string
@@ -29,8 +30,8 @@ interface ToolCall {
 
 interface Page {
   /** The answer of the program after it ran once. Its tools exist when the answer is ok. */
-  readonly loaded: Promise<Answer>
-  call(request: ToolCall): Promise<Answer>
+  readonly loaded: Promise<Result>
+  call(request: ToolCall): Promise<Result>
   /** Rejects with the reason when the page ends. */
   readonly ended: Promise<never>
   /** The first reason counts. */
@@ -61,8 +62,8 @@ export function createServerRuntime(): ServerRuntime {
   // A server does one thing at a time, so a call that waits for another one does
   // not use up its own time. One limit covers the whole turn: the start of the
   // page and the program, when the server does not run, and the tool.
-  function takeTurn(server: Server, request?: ToolCall): Promise<Answer> {
-    const turn = server.turn.then(async (): Promise<Answer> => {
+  function takeTurn(server: Server, request?: ToolCall): Promise<Result> {
+    const turn = server.turn.then(async (): Promise<Result> => {
       if (servers.get(server.id) !== server) return noServer(server.id)
       const page = (server.page ??= openPage(server, watchdog))
       const timer = setTimeout(() => page.end(`The server did not answer within ${TIME_LIMIT_SECONDS} seconds.`), TIME_LIMIT_SECONDS * 1000)
@@ -98,9 +99,7 @@ export function createServerRuntime(): ServerRuntime {
     async call(id, tool, args) {
       const server = servers.get(id)
       if (!server) return noServer(id)
-      const answer = await takeTurn(server, { tool, args: JSON.stringify(args) })
-      if (!answer.ok) return answer
-      return { ok: true, value: answer.json === undefined ? undefined : (JSON.parse(answer.json) as unknown) }
+      return takeTurn(server, { tool, args: JSON.stringify(args) })
     }
   }
 }
@@ -144,7 +143,11 @@ function openPage(server: Server, watchdog: ServerWatchdog): Page {
   webContents.once('render-process-gone', () => end('The server stopped.'))
 
   const untilEnd = <T>(work: Promise<T>): Promise<T> => Promise.race([work, ended])
-  const ask = async (request: string | ToolCall) => Answer.parse(await untilEnd(webContents.executeJavaScript(`ask(${JSON.stringify(request)})`)))
+  const ask = async (request: string | ToolCall): Promise<Result> => {
+    const answer = Answer.parse(await untilEnd(webContents.executeJavaScript(`ask(${JSON.stringify(request)})`)))
+    if (!answer.ok) return answer
+    return { ok: true, value: answer.json === undefined ? undefined : (JSON.parse(answer.json) as unknown) }
+  }
 
   const load = async () => {
     await untilEnd(server.sessionLocked)

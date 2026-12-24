@@ -230,10 +230,12 @@ test('a page that gives a wrong answer fails its own call and nothing else', asy
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
   await servers.start('counter', COUNTER_SERVER)
-  await inServerPage(electronApp, `window.ask = () => ({ ok: 'yes', json: 1 }); 0`)
-  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: false, message: 'The server stopped.' })
-  expect(await serverWindows(electronApp)).toEqual([])
-  expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
+  for (const wrong of [`{ ok: 'yes', json: 1 }`, `{ ok: true, json: '{' }`]) {
+    await inServerPage(electronApp, `window.ask = () => (${wrong}); 0`)
+    expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: false, message: 'The server stopped.' })
+    expect(await serverWindows(electronApp)).toEqual([])
+    expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
+  }
 })
 
 test('a server cannot read the data of another server', async ({ electronApp, window }) => {

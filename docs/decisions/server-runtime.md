@@ -14,11 +14,13 @@ Nothing in the app starts a server yet, and the user sees no change.
 
 Each server has one window that the app never shows (`show: false`). The window has a process of its own in the Chromium sandbox, and a session of its own that exists only in memory. Its page starts one Worker, and the program runs in that Worker.
 
+The product owner named two forms as a "hidden sandboxed frame": a hidden `iframe` in the app window, and a frame in a separate hidden window. A Worker of the page of such a window is our reading of the second one, and the owner did not confirm it before this document. The reason for the reading: the Worker runs in the same sandboxed process as the page, takes the content policy of the page, ends with the window, and has fewer APIs than the page. It is not a Node.js process and it has no Node.js API.
+
 - **Program.** Code of the app, the kit, runs first in the Worker. It removes each global that is not in a fixed list and each way to evaluate code, and then evaluates the program once. The program keeps the JavaScript language, timers, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `queueMicrotask` and a `console` that does nothing. It has no document, no window, no `fetch`, no storage and no message channel.
 - **Tools.** The program adds each tool with one function: `ultra.addTool('add', ({ a, b }) => a + b)`. A tool can be asynchronous. Its result must be JSON of at most 5,000,000 characters.
 - **Call path.** The main process runs a script in the page with `webContents.executeJavaScript`. The page passes the call to the Worker and gives back one answer. The page has no preload script and no channel to the app.
 - **Time limit.** A server does one start or one call at a time, and the others wait. Each one has 10 seconds from the beginning of its turn. The limit covers all of the turn: the start of the page and the program when the server does not run, and the tool. The wait for the turn does not count.
-- **Memory limit.** A server whose process holds more than 512 MB ends.
+- **Memory limit.** A server whose process holds more than 512 MB ends. The app reads the memory every 100 ms, so the limit is a check and not a ceiling. In the second review a tool that filled one array reached 1.3 GB before its server ended. The check reads resident memory. Memory that macOS compressed does not count, and we did not measure that case.
 - **End and restart.** At a limit, the app ends the window and its process. The call that runs fails with the reason. The next call starts the program again with empty memory. A program that fails its first start leaves its id free, so a corrected program can use the same id.
 - **Watchdog.** A thread beside the main thread ends the processes of all servers in two cases: the main process grew by 256 MB within 10 seconds, or the main thread did not turn for 5 seconds. A server that starts after that counts the growth from zero, because the main process can hold the memory for longer.
 
@@ -62,6 +64,8 @@ The review also led to these changes:
 - A thrown value without a readable message gives an error answer and does not end the server.
 - A server cannot make sound or speak, because no audio API exists in a Worker.
 
+A second review of the chosen form found no blocking problem. It ran the five loops of the first review again and 37 of its own, and the main process held at most 299 MB in them. It found the limits below that this document did not name: an answer that is small as text and large as data, and the memory limit as a check. A page that answers with broken JSON now ends, as each other wrong answer does.
+
 ## The ways to reach the main process
 
 We ran 96 loops in the page of a hidden window, the same 96 in a sandboxed child frame of that page, and the 48 that have a meaning there in a Worker that keeps its globals. Each cell shows the most memory that the main process held in 5 seconds, for the worst loop of the row. An idle app holds 186 MB. Bold means harm: the main process grew by more than 200 MB, or the app page waited more than 300 ms for an answer. The script ended a run when the whole app held 2 GB. That ended most of the bold runs early, so a bold number is not the end of the growth.
@@ -99,7 +103,7 @@ We ran 96 loops in the page of a hidden window, the same 96 in a sandboxed child
 | Its own memory: arrays, timers, performance marks | 186 MB | 186 MB | 186 MB | 512 MB, then the server ends |
 
 - **Harm.** 26 loops in the page, 21 in the child frame, 10 in the Worker with its globals, and none of the 96 in the chosen form. In the chosen form the main process held at most 209 MB, its main thread was blocked for at most 35 ms, and each next call succeeded.
-- **Blocked requests.** The content policy stops them inside the process of the server. The request filter in the main process ran for none of them. Chromium sends one console message for each.
+- **Blocked requests.** The content policy stops them inside the process of the server, and Chromium sends one console message for each. For `fetch`, beacon and WebTransport the request filter in the main process ran 0 times. For XHR, WebSocket, EventSource, image and font the files hold no count, because those runs ended at 2 GB first.
 - **`import()`.** It is part of the language, so no script can remove it. The content policy blocks each address, and Chromium sends one console message to the main process. A tight loop fills the memory of the server to its limit in 0.4 to 1.1 seconds, and the server ends. A slower loop sent messages for the whole 10 seconds: the main process held 209 MB and its main thread was blocked for at most 21 ms.
 - **The list of names.** The kit works with a list of what stays, not of what goes, so a new API of a later Chromium goes away too. When a global does not go away, the kit stops and no program runs. A test compares the names that a program sees with the names of the language.
 - **A check of what stays.** A program collected the 960 functions that it can reach from its globals, and called each one with 20 kinds of `this` and 10 lists of arguments, 201,600 calls in all. The main process got no console message and no request, and grew by 2 MB. One `import()` after that gave the one message that we expected, so the counter works.
@@ -199,9 +203,11 @@ Memory is the footprint that Activity Monitor shows, read with `/usr/bin/footpri
 - **A server cannot start a request yet.** Storage and the tools of other connectors need a path from the Worker through the page to the main process. The path is a new way to flood the main process. The page must limit the number and the size of the requests, as it does for the answers.
 - **A call has one time limit for everything.** A tool that waits for a slow connector needs another rule. A program that needs more than 10 seconds for its start and its tool together never answers after its server ended.
 - **One slow call holds the others.** The queue has no limit yet.
+- **The size of a program has no limit.** In the second review a program of 100 MB failed its start at the memory limit, and the main process held 772 MB for a moment.
 - **The runtime has no stop and no replace.** A server that started keeps its id until the app quits. An update of a program needs both.
 - **`eval`, `new Function`, `import()` and WebAssembly do not work.** A program that contains a library with one of them fails. `Function`, `crypto` and `performance` do not exist as names. The list in `server-worker.js` can grow by a name that sends nothing to the main process. Run the loops again for each new name.
 - **A loop that starts after the answer is not noticed at once.** It uses one CPU core until the next call, which fails after 10 seconds, or until the memory limit.
+- **An answer that is small as text and large as data ends all servers.** The main process parses each answer, and the watchdog counts that memory as growth. A tool that returns 1.6 million empty arrays stays below 5,000,000 characters. In the second review one server failed on its fifth such call in a row, and a second server that did nothing lost its memory. Four servers with one such call each had the same effect on a fifth. Ordinary records of 4.6 million characters did not do this. So one server can empty the memory of the others with answers that the runtime allows. The next work must lower the limit of an answer, or limit the volume of answers in a time window, or not parse the answer in the main process, and add a test.
 - **The watchdog ends all servers**, because it cannot tell which one floods the main process. It also ends them when the main thread is blocked for 5 seconds for another reason, for example by a system dialog. The next call starts each server again with empty memory.
 
 ## Limits of the evidence
