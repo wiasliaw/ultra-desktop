@@ -3,8 +3,12 @@ import { z } from 'zod'
 import { lockDownSession, lockDownWebContents } from './network-lockdown'
 import { SERVER_CSP, SERVER_PAGE_URL, SERVER_SCHEME } from './server-document'
 import kitJs from './server-kit.js?raw'
+import { createServerWatchdog } from './server-watchdog'
 
 const TIME_LIMIT_SECONDS = 10
+
+// Added to the first form to measure what the watchdog does alone. See floods/README.md.
+const watchdog = createServerWatchdog()
 
 /** What the kit in the page answers. The program can replace the kit, so nothing in an answer is trusted. */
 const Answer = z.discriminatedUnion('ok', [
@@ -125,6 +129,7 @@ function openPage(server: Server): Page {
   const load = async () => {
     await server.sessionLocked
     await withinLimit(() => window.loadURL(SERVER_PAGE_URL))
+    watchdog.watch(webContents.getOSProcessId(), end)
     await evaluate(kitJs)
     // The kit records why a program does not run, with the line. The rejection has no detail.
     await evaluate(`${server.code}\n;undefined`).catch(() => undefined)
