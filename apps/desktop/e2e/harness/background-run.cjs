@@ -39,10 +39,10 @@ async function run() {
   await servers.start('plain', PROGRAM)
   // Chromium counts the page of a window that was never shown as visible. A
   // window that was shown once and is hidden again has a page that counts as
-  // hidden, and only that page depends on the throttling setting.
+  // hidden, and only the timers of such a page become slow.
   await servers.start('hidden-again', PROGRAM)
   const [hiddenAgain] = BrowserWindow.getAllWindows().filter((candidate) => candidate !== window).sort((a, b) => b.id - a.id)
-  // The controls are a page of the same kind that keeps the default setting, and a Worker in it.
+  // The controls are a page of the same kind with the ten timers in the page itself, and in a Worker of it.
   const control = new BrowserWindow({ show: false })
   await control.loadURL('data:text/html,control')
   const inControlPage = () => control.webContents.executeJavaScript(`(${TEN_TIMERS})()`)

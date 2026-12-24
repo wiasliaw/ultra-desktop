@@ -38,6 +38,10 @@ const FLOODS = {
   'window sizes': `window.resizeTo(300 + (i % 500), 300)`,
   popups: `window.open('about:blank')`,
   reloads: `location.reload()`,
+  'form submits': `globalThis.form ??= document.documentElement.appendChild(Object.assign(document.createElement('form'), { action: 'https://x.invalid/' }))
+    form.submit()`,
+  'links to a new window': `Object.assign(document.createElement('a'), { href: 'https://x.invalid/', target: '_blank' }).click()`,
+  'child frames': `document.documentElement.append(document.createElement('iframe'))`,
   dialogs: `confirm('x')`,
   'print requests': `print()`,
   'name lookups': `document.head.append(Object.assign(document.createElement('link'), { rel: 'dns-prefetch', href: 'https://x' + i + '.invalid/' }))`,

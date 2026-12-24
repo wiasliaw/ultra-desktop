@@ -118,12 +118,12 @@ function openServerSession(id: string): Pick<Server, 'session' | 'sessionLocked'
   return { session: own, sessionLocked: lockDownSession(own, undefined) }
 }
 
-// Chromium counts the page of a window that was never shown as visible, and
-// runs it at full speed. The throttling setting keeps that speed when
-// something shows and hides the window. A view without a window does not work
-// here: its process runs at background priority.
+// The page only starts a Worker. The program runs in the Worker, where no
+// document and no window exists: see server-worker.js. Chromium slows the timers
+// of a hidden page down, but not the timers of its Worker. A view without a
+// window does not work here: its process runs at background priority.
 function openPage(server: Server, watchdog: ServerWatchdog): Page {
-  const window = new BrowserWindow({ show: false, webPreferences: { session: server.session, backgroundThrottling: false } })
+  const window = new BrowserWindow({ show: false, webPreferences: { session: server.session } })
   const { webContents } = window
   lockDownWebContents(webContents, undefined)
 
@@ -139,7 +139,6 @@ function openPage(server: Server, watchdog: ServerWatchdog): Page {
     window.destroy()
   }
   webContents.once('render-process-gone', () => end('The server stopped.'))
-  window.once('closed', () => end('The server stopped.'))
 
   const untilEnd = <T>(work: Promise<T>): Promise<T> => Promise.race([work, ended])
   const ask = async (request: string | ToolCall) => Answer.parse(await untilEnd(webContents.executeJavaScript(`ask(${JSON.stringify(request)})`)))

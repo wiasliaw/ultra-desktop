@@ -50,6 +50,11 @@ async function run() {
   await pause(3_000)
   const { servers } = createRequire(`${app.getAppPath()}/`)('./out/main/index.js')
 
+  // The first server also starts the thread of the watchdog, once for the app.
+  const memoryWithoutServer = appFootprint()
+  const first = await servers.start('first', PROGRAM)
+  if (!first.ok) throw new Error(first.message)
+  await pause(3_000)
   const memoryBefore = appFootprint()
   const startMs = []
   const echoMs = []
@@ -71,7 +76,7 @@ async function run() {
   await pause(3_000)
   const memoryAfter = appFootprint()
   const serverMb = Object.values(footprint(serverPids))
-  return { startMs, echoMs, serverMb, emptyMs: empty.map(({ ms }) => ms), emptyMb: empty.map(({ mb }) => mb), memoryBefore, memoryAfter }
+  return { startMs, echoMs, serverMb, emptyMs: empty.map(({ ms }) => ms), emptyMb: empty.map(({ mb }) => mb), memoryWithoutServer, memoryBefore, memoryAfter }
 }
 
 run()

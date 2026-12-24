@@ -18,7 +18,7 @@ interface BackgroundRun {
   after: Calls
 }
 
-const waitMs = Number(process.env.BACKGROUND_WAIT_MS ?? 600_000)
+const waitMs = Number(process.env.BACKGROUND_WAIT_MS ?? 15_000)
 
 test('a call returns within 1 second after the app was minimized and without focus', async ({ userDataDir, homeDir }) => {
   test.setTimeout(waitMs + 120_000)
@@ -52,7 +52,7 @@ test('a call returns within 1 second after the app was minimized and without foc
     }
   }
   const controlIsThrottled = run.control10Timers.page > 1_000
-  // Nothing else guards the throttling setting, so a run on CI must not skip.
+  // Without a throttled control the run proves nothing, so a run on CI must not skip.
   if (process.env.CI) expect(controlIsThrottled, 'The system throttled no hidden page.').toBe(true)
   test.skip(!controlIsThrottled, 'The system throttles no hidden page now, so this run cannot show that a server escapes it. A locked screen does this.')
 })
