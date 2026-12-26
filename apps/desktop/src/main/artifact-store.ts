@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { access, link, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { access, link, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
+import { directChild, isMissingFile, readTextFile, replaceFile } from './files'
 
-const ToolRefSchema = z.object({
+export const ToolRefSchema = z.object({
   connector: z.string().min(1),
   tool: z.string().min(1)
 })
@@ -149,9 +150,7 @@ export async function writeApprovedTools(store: ArtifactStore, id: string, tools
     seen.add(key)
     return true
   })
-  const tempPath = join(dir, `${APPROVAL_FILE}.${randomUUID()}.tmp`)
-  await writeFile(tempPath, `${JSON.stringify({ tools: kept, approvedAt: new Date().toISOString() }, null, 2)}\n`, { flush: true })
-  await rename(tempPath, join(dir, APPROVAL_FILE))
+  await replaceFile(join(dir, APPROVAL_FILE), `${JSON.stringify({ tools: kept, approvedAt: new Date().toISOString() }, null, 2)}\n`)
   return { ok: true, value: kept }
 }
 
@@ -159,13 +158,6 @@ export async function writeApprovedTools(store: ArtifactStore, id: string, tools
 // file system.
 function isArtifactId(id: string): boolean {
   return z.uuid().safeParse(id).success
-}
-
-/** The path of `name` inside `root`, or undefined when that path is not a direct child of `root`. */
-export function directChild(root: string, name: string): string | undefined {
-  const parent = resolve(root)
-  const child = resolve(parent, name)
-  return dirname(child) === parent && basename(child) === name ? child : undefined
 }
 
 /**
@@ -264,15 +256,6 @@ async function linkIfExists(path: string, linkPath: string): Promise<boolean> {
   }
 }
 
-async function readTextFile(path: string): Promise<string | undefined> {
-  try {
-    return await readFile(path, 'utf8')
-  } catch (error) {
-    if (isMissingFile(error)) return undefined
-    throw error
-  }
-}
-
 async function fileExists(path: string): Promise<boolean> {
   try {
     await access(path)
@@ -281,10 +264,6 @@ async function fileExists(path: string): Promise<boolean> {
     if (isMissingFile(error)) return false
     throw error
   }
-}
-
-function isMissingFile(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT'
 }
 
 function invalidManifest(id: string, issues: string[]): Result<never> {
