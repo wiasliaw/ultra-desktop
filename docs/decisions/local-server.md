@@ -124,7 +124,7 @@ Not evaluated: a Unix domain socket, a token for each server on its own port.
 - After the agent changes a server, the server stops and needs a new approval in two cases: the list of capabilities grew, or the server has an upstream tool that writes. Other changes do not ask.
 - The app derives read-only. A tool is read-only only when the tool says so and the server declares no upstream tool that writes. When a server declares one upstream write tool, each of its tools counts as "changes data".
 
-Costs of this rule. The owner accepted the first one with the plan. The review of this document found the other two, and the owner has not seen them yet.
+Costs of this rule. The owner accepted the first one with the plan. The review of this document found the other two. The owner saw them on 2026-12-27 and accepted them, so the rule stays.
 
 - A server that uses only its own storage can get new logic without a question to the user. It can affect only its own storage. The snapshot in the next section covers one bad update.
 - A server whose upstream tools are all read-only can also get new logic without a question. The new code can pass data that it read from one connector into the arguments of a read-only tool of another connector.
