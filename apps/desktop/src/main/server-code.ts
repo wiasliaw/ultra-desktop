@@ -23,9 +23,9 @@ const inTurn = createTurns()
  * same engine and in the same way. Does not run it.
  *
  * The parser runs in a process of its own, one at a time. In the V8 of the app
- * (Electron 45.6.0), one text of 1 MB took 23 s and another one took 323 MB. In
- * the main process that stops the app, and the watchdog ends each server. The
- * comments of pull request 23 have the texts and the commands.
+ * (Electron 45.6.0), one text of 1 MB takes 11 s and another one takes 320 MB.
+ * In the main process that stops the app, and the watchdog ends each server.
+ * The comments of pull request 23 have the texts and the commands.
  */
 export async function codeProblem(code: string): Promise<string | undefined> {
   const verdict = await inTurn('parser', () => parse(code))

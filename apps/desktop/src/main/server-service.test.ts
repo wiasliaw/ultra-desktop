@@ -149,6 +149,49 @@ describe('server_create', () => {
   })
 })
 
+describe('the id of a connector that a server declares', () => {
+  /** The user removes the connector after the app read its tools, and the agent asks for a server with the name of the connector. */
+  function removeConnectorDuringTheCheck(): { newServer: () => Promise<string> } {
+    const { listTools } = gateway
+    let created: Promise<string>
+    vi.spyOn(gateway, 'listTools').mockImplementationOnce(async (id) => {
+      const listed = await listTools(id)
+      connectors = []
+      created = create({ name: 'Notes' })
+      // Without the turn, the new server is stored before the check goes on.
+      await Promise.race([created, new Promise((resolve) => setTimeout(resolve, 500))])
+      return listed
+    })
+    return { newServer: () => created }
+  }
+
+  it('does not go to a new server after the user removes the connector', async () => {
+    const id = await createApproved({ upstream: [listNotes] })
+    await createApproved({ name: 'Other' })
+
+    connectors = []
+
+    expect(await create({ name: 'Notes' })).toBe('notes-2')
+    expect((await read(id)).state).toBe('approved')
+  })
+
+  it.each([
+    ['create', () => create({ upstream: [listNotes] })],
+    ['update', async () => (await update(await create(), { upstream: [listNotes] })).id]
+  ])('does not go to a new server when the connector goes during the %s of the server that declares it', async (_, declare) => {
+    const { newServer } = removeConnectorDuringTheCheck()
+
+    expect((await read(await declare())).manifest.upstream).toEqual([listNotes])
+    expect(await newServer()).toBe('notes-2')
+  })
+
+  it('does not go to the server that declares it', async () => {
+    const { newServer } = removeConnectorDuringTheCheck()
+
+    expect([await create({ name: 'Notes', upstream: [listNotes] }), await newServer()]).toEqual(['notes-2', 'notes-3'])
+  })
+})
+
 describe('the names of the tools', () => {
   const fullName = (id: string, tool: string) => `mcp__local__${id}__${tool}`
 

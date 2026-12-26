@@ -144,7 +144,8 @@ export function hasSameContent(server: StoredServer, definition: ServerDefinitio
 /**
  * Whether the user approved exactly this version, and each of its connectors
  * still points at the server that the user saw. A connector that is gone does
- * not end the approval: no other server took its place, and a call to it fails.
+ * not end the approval: a call to it fails, and no local server can take its id
+ * (see `declaredConnectors`).
  */
 export function serverState({ manifest, version, approval }: StoredServer, urls: ConnectorUrls): ServerState {
   const approved =
@@ -182,13 +183,22 @@ export async function serverIds(store: ServerStore): Promise<ServerId[]> {
   return names.flatMap((name) => ServerIdSchema.safeParse(name).data ?? [])
 }
 
+/**
+ * The connectors that the stored servers declare as upstream. No new server can
+ * get one of these ids, also when the user removed the connector. Otherwise an
+ * approved upstream tool would then name a tool of a local server.
+ */
+export async function declaredConnectors(store: ServerStore): Promise<string[]> {
+  const manifests = await Promise.all((await serverIds(store)).map((id) => readManifest(folderOf(store, id))))
+  return manifests.flatMap((manifest) => manifest?.data?.upstream.map(({ connector }) => connector) ?? [])
+}
+
 export async function readServer(store: ServerStore, id: string): Promise<Result<StoredServer, ReadServerError>> {
   const dir = serverDir(store, id)
-  const text = dir === undefined ? undefined : await readTextFile(join(dir, MANIFEST_FILE))
-  if (dir === undefined || text === undefined) return { ok: false, error: { kind: 'not-found', id } }
+  const parsed = dir === undefined ? undefined : await readManifest(dir)
+  if (dir === undefined || parsed === undefined) return { ok: false, error: { kind: 'not-found', id } }
   const damaged = (problems: readonly string[]) => ({ ok: false, error: { kind: 'damaged', id, problems } }) as const
 
-  const parsed = ServerManifestSchema.safeParse(parseJson(text))
   if (!parsed.success) return damaged(problemsOf(parsed.error))
   const manifest = parsed.data
   if (manifest.id !== id) return damaged([`id: ${manifest.id} does not match the folder`])
@@ -198,6 +208,11 @@ export async function readServer(store: ServerStore, id: string): Promise<Result
   // An approval that cannot be read counts as none.
   const approval = ServerApprovalSchema.safeParse(parseJson((await readTextFile(join(dir, APPROVAL_FILE))) ?? '')).data
   return { ok: true, value: { manifest, code, version: versionOf(manifest), approval } }
+}
+
+async function readManifest(dir: string) {
+  const text = await readTextFile(join(dir, MANIFEST_FILE))
+  return text === undefined ? undefined : ServerManifestSchema.safeParse(parseJson(text))
 }
 
 /** Stores a new server without an approval. The folder gets its name in the last step, so a server exists completely or not at all. */

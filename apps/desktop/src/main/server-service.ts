@@ -4,6 +4,7 @@ import { HOST_SERVER_NAME } from './chat-service'
 import { codeProblem } from './server-code'
 import {
   createServer,
+  declaredConnectors,
   definitionOf,
   hasSameContent,
   invalid,
@@ -102,11 +103,13 @@ const STATE_NOTES: Record<ServerState, string> = {
 
 export function createServerService({ store, gateway }: { readonly store: ServerStore; readonly gateway: McpGateway }): ServerService {
   // An update and an answer of the user both rewrite the approval of a server,
-  // a reader must not see half of an update, and two new servers can ask for the
-  // same id. So the work on one server, and the work on new servers, runs one at
-  // a time.
+  // and a reader must not see half of an update. So the work on one server runs
+  // one at a time.
   const inTurn = createTurns()
-  const NEW_SERVER = ''
+  // A new server takes a free id, and an upstream list must not name a local
+  // server. Each one decides about ids that the other one uses, so both run in
+  // this one turn, from the check until the write. No server has this id.
+  const IDS = ''
 
   async function connectorUrls(): Promise<ConnectorUrls> {
     return new Map((await gateway.list()).map((connector) => [connector.id, connector.url]))
@@ -152,11 +155,18 @@ export function createServerService({ store, gateway }: { readonly store: Server
     const definition = parseServerDefinition(args)
     if (!definition.ok) return definition
     const { name, code, upstream } = definition.value
-    const problems = [await codeProblem(code), ...(await checkUpstream(upstream)).problems].filter((problem) => problem !== undefined)
-    if (problems.length > 0) return invalid(problems)
-    return inTurn(NEW_SERVER, async () => {
-      const connectors = (await gateway.list()).map((connector) => connector.id)
-      const taken = new Set([...RESERVED_IDS, ...connectors, ...(await serverIds(store))])
+    const inCode = await codeProblem(code)
+    return inTurn(IDS, async () => {
+      const problems = [inCode, ...(await checkUpstream(upstream)).problems].filter((problem) => problem !== undefined)
+      if (problems.length > 0) return invalid(problems)
+      const taken = new Set([
+        ...RESERVED_IDS,
+        ...(await gateway.list()).map((connector) => connector.id),
+        ...(await serverIds(store)),
+        // The user can remove a connector that a server declares, also one that this server declares.
+        ...(await declaredConnectors(store)),
+        ...upstream.map(({ connector }) => connector)
+      ])
       const id = ServerIdSchema.parse(connectorId(name, taken))
       return { ok: true, value: await viewOf(await createServer(store, id, definition.value)) }
     })
@@ -176,13 +186,16 @@ export function createServerService({ store, gateway }: { readonly store: Server
     const next = definition.value
     if (hasSameContent(current, next)) return { ok: true, value: { changed: false, server: await viewOf(current) } }
 
-    const upstream = await checkUpstream(next.upstream)
-    const problems = [next.code === current.code ? undefined : await codeProblem(next.code), ...upstream.problems].filter((problem) => problem !== undefined)
-    if (problems.length > 0) return invalid(problems)
-    // The URLs come after the tool lists. When a connector moved to another
-    // server before its list arrived, its URL differs from the approved one.
-    const kept = keptApproval(current, next, { urls: await connectorUrls(), upstreamWrites: upstream.writes })
-    return { ok: true, value: { changed: true, server: await viewOf(await updateServer(store, current, next, kept)) } }
+    const inCode = next.code === current.code ? undefined : await codeProblem(next.code)
+    return inTurn(IDS, async () => {
+      const upstream = await checkUpstream(next.upstream)
+      const problems = [inCode, ...upstream.problems].filter((problem) => problem !== undefined)
+      if (problems.length > 0) return invalid(problems)
+      // The URLs come after the tool lists. When a connector moved to another
+      // server before its list arrived, its URL differs from the approved one.
+      const kept = keptApproval(current, next, { urls: await connectorUrls(), upstreamWrites: upstream.writes })
+      return { ok: true, value: { changed: true, server: await viewOf(await updateServer(store, current, next, kept)) } }
+    })
   }
 
   async function describeError(error: ReadServerError | InvalidDefinition, tool: string): Promise<string> {
