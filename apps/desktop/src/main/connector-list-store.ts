@@ -4,9 +4,12 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 
+/** A connector id never holds an underscore. The name `<id>__<tool>` of a local server tool relies on it. */
+export const ConnectorIdSchema = z.string().regex(/^[a-z0-9-]{1,32}$/)
+
 const ConnectorListSchema = z.array(
   z.object({
-    id: z.string().regex(/^[a-z0-9-]{1,32}$/),
+    id: ConnectorIdSchema,
     name: z.string(),
     url: z.string().refine((url) => parseServerUrl(url) !== undefined, 'not an allowed server URL')
   })

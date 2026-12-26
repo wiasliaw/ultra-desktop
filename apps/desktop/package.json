@@ -28,6 +28,7 @@
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.118.0",
     "@tailwindcss/vite": "^4.3.5",
+    "ajv": "^8.20.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.93.0",
