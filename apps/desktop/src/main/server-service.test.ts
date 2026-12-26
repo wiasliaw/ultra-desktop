@@ -349,6 +349,8 @@ describe('the approval after a change by the agent', () => {
   it.each<[string, Partial<typeof definition>, Record<string, unknown>, string]>([
     ['stays when only the code changes', { upstream: [listNotes] }, { code: '// new' }, 'approved'],
     ['stays when only the name changes', {}, { name: 'Tally' }, 'approved'],
+    // An accepted cost of the rule. See decision 5 in docs/decisions/local-server.md.
+    ['stays when a tool changes its mark from "changes data" to "read-only"', {}, { tools: [{ ...addTool, readOnly: true }] }, 'approved'],
     ['stays when the server can do less', { tools: [addTool, second], upstream: [listNotes, createNote] }, { tools: [addTool], upstream: [listNotes] }, 'approved'],
     ['ends when a tool is new', {}, { tools: [addTool, second] }, 'needs-approval'],
     ['ends when an upstream tool is new, also one that only reads', { upstream: [listNotes] }, { upstream: [listNotes, searchNotes] }, 'needs-approval'],
@@ -411,6 +413,40 @@ describe('the approval record', () => {
     await update(id, { code: '// new' })
     expect(await service.approve(id, seen)).toEqual({ ok: false, error: { kind: 'changed' } })
     expect((await read(id)).state).toBe('needs-approval')
+  })
+
+  const resetTool = { ...addTool, name: 'reset' }
+  const changedTool = (change: Record<string, unknown>) => ({ tools: [addTool, { ...resetTool, ...change }] })
+  const changedUpstream = (change: Record<string, unknown>) => ({ upstream: [searchNotes, { ...listNotes, ...change }] })
+
+  // One row for each thing that the approval screen shows.
+  it.each<[string, Record<string, unknown>]>([
+    ['the name', { name: 'Tally' }],
+    ['the description', { description: 'Counts more.' }],
+    ['the name of a tool', changedTool({ name: 'clear' })],
+    ['the description of a tool', changedTool({ description: 'Sets the count to zero.' })],
+    ['the input schema of a tool', changedTool({ inputSchema: { type: 'object', required: ['by'] } })],
+    ['the read-only mark of a tool', changedTool({ readOnly: true })],
+    ['the connector of an upstream tool', changedUpstream({ connector: 'tasks' })],
+    ['the name of an upstream tool', changedUpstream({ tool: 'create_note' })],
+    ['the code', { code: '// new' }]
+  ])('takes no answer for the old version after a change of only %s', async (_, change) => {
+    connectors = [...connectors, { id: 'tasks', name: 'Tasks', url: URL_B, state: 'connected' }]
+    toolsByUrl.set(URL_B, [readOnlyTool('list_notes')])
+    const id = await create({ tools: [addTool, resetTool], upstream: [searchNotes, listNotes] })
+    const seen = { version: (await read(id)).version, upstreamUrls: { notes: URL_A, tasks: URL_B } }
+
+    await update(id, change)
+
+    expect((await read(id)).version).not.toBe(seen.version)
+    expect(await service.approve(id, seen)).toEqual({ ok: false, error: { kind: 'changed' } })
+  })
+
+  it('takes no answer for another server with the same content', async () => {
+    const [first, second] = [await create(), await create()]
+    const { version } = await read(first)
+
+    expect(await service.approve(second, { version, upstreamUrls: {} })).toEqual({ ok: false, error: { kind: 'changed' } })
   })
 
   it('does not move to a version that the agent stores while the user answers', async () => {
