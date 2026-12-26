@@ -567,6 +567,17 @@ describe('files that are not a server', () => {
     expect(await filesOf('Not_An_Id')).toEqual(before)
   })
 
+  it.each<[string, string, (path: string) => Promise<unknown>]>([
+    ['a file with the name of a server', 'backup', (path) => writeFile(path, 'not a folder')],
+    ['a folder whose manifest cannot be read', 'broken', (path) => mkdir(join(path, 'manifest.json'), { recursive: true })]
+  ])('stores a new server beside %s, and does not give its id away', async (_, id, damage) => {
+    await mkdir(join(userDataDir, 'servers'), { recursive: true })
+    await damage(folder(id))
+
+    expect(await create()).toBe('counter')
+    expect(await create({ name: id })).toBe(`${id}-2`)
+  })
+
   it.each<[string, (id: string) => Promise<void>]>([
     ['its manifest is not JSON', (id) => writeFile(folder(id, 'manifest.json'), '{ not json')],
     ['its manifest names another server', async (id) => writeFile(folder(id, 'manifest.json'), (await readFile(folder(id, 'manifest.json'), 'utf8')).replace(`"${id}"`, '"other"'))],

@@ -28,7 +28,8 @@ const inTurn = createTurns()
  * The comments of pull request 23 have the texts and the commands.
  */
 export async function codeProblem(code: string): Promise<string | undefined> {
-  const verdict = await inTurn('parser', () => parse(code))
+  const verdict = await inTurn('parser', () => parse(code)).catch(() => 'no-parser' as const)
+  if (verdict === 'no-parser') return 'code: the app could not start the check of the code. Call the tool again.'
   if (verdict === undefined) return `code: it does not parse within ${TIME_LIMIT_SECONDS} seconds. Make it shorter or simpler.`
   const place = 'line' in verdict && verdict.line !== undefined ? `code, line ${verdict.line}` : 'code'
   switch (verdict.kind) {
@@ -50,6 +51,8 @@ async function parse(code: string): Promise<Verdict | undefined> {
     timeout: TIME_LIMIT_SECONDS * 1000,
     killSignal: 'SIGKILL'
   })
+  // A process that cannot start has no pipes. It reports the error here.
+  await once(child, 'spawn')
   // The process can end before it read all of the code. Its exit code reports that.
   child.stdin!.on('error', () => undefined)
   child.stdin!.end(code)

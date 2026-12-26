@@ -186,10 +186,11 @@ export async function serverIds(store: ServerStore): Promise<ServerId[]> {
 /**
  * The connectors that the stored servers declare as upstream. No new server can
  * get one of these ids, also when the user removed the connector. Otherwise an
- * approved upstream tool would then name a tool of a local server.
+ * approved upstream tool would then name a tool of a local server. A folder
+ * whose manifest cannot be read declares nothing, and does not stop a create.
  */
 export async function declaredConnectors(store: ServerStore): Promise<string[]> {
-  const manifests = await Promise.all((await serverIds(store)).map((id) => readManifest(folderOf(store, id))))
+  const manifests = await Promise.all((await serverIds(store)).map((id) => readManifest(folderOf(store, id)).catch(() => undefined)))
   return manifests.flatMap((manifest) => manifest?.data?.upstream.map(({ connector }) => connector) ?? [])
 }
 
