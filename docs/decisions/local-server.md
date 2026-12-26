@@ -124,11 +124,15 @@ Not evaluated: a Unix domain socket, a token for each server on its own port.
 - After the agent changes a server, the server stops and needs a new approval in two cases: the list of capabilities grew, or the server has an upstream tool that writes. Other changes do not ask.
 - The app derives read-only. A tool is read-only only when the tool says so and the server declares no upstream tool that writes. When a server declares one upstream write tool, each of its tools counts as "changes data".
 
-Costs of this rule. The owner accepted the first one with the plan. The review of this document found the other two. The owner saw them on 2026-12-27 and accepted them, so the rule stays.
+Costs of this rule. The owner accepted the first one with the plan. The review of this document found the second and the third. The owner saw them on 2026-12-27 and accepted them, so the rule stays. The review of the server store found the fourth on the same day. The owner has not seen it yet.
 
 - A server that uses only its own storage can get new logic without a question to the user. It can affect only its own storage. The snapshot in the next section covers one bad update.
 - A server whose upstream tools are all read-only can also get new logic without a question. The new code can pass data that it read from one connector into the arguments of a read-only tool of another connector.
 - A tool that erases the storage of its own server can carry the read-only mark, so the agent can call it without an approval card. The derived mark tells the user about upstream systems only.
+- The agent can change the mark of a tool after the approval, and the approval stays. The user approves a tool that "changes data", for example one that erases the storage of the server. The agent then marks that tool as read-only and calls it without an approval card. Three things limit this:
+  - The tool can change only the storage of its own server.
+  - The update that changes the mark saves a snapshot first. The next update replaces that snapshot.
+  - A server with an upstream tool that writes needs a new approval at each change.
 
 | Option that lost | Reason |
 |---|---|
