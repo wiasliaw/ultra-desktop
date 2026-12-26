@@ -135,6 +135,28 @@ test.describe('with the AI account ready', () => {
     await shot(window, 'chat-agent-stopped')
   })
 
+  test('local server screenshots', async ({ window, agent }) => {
+    const server = {
+      name: 'Reading list',
+      description: 'Keeps the books that you want to read.',
+      tools: [{ name: 'list_books', description: 'Lists the books.', inputSchema: { type: 'object' }, readOnly: true }],
+      code: `const books = []\nultra.addTool('list_books', () => ({ books }))`
+    }
+    await agent.script([
+      { type: 'callTool', server: 'ultra', tool: 'server_create', arguments: { ...server, code: `import books from 'books'` } },
+      { type: 'callTool', server: 'ultra', tool: 'server_create', arguments: server },
+      {
+        type: 'say',
+        text: 'I stored the local server **Reading list** with one tool, `list_books`. It needs your approval before it runs. This version of the app cannot ask you for it or run a local server yet, so the tool does not work now.'
+      },
+      { type: 'end' }
+    ])
+    await send(window, 'Make a tool that keeps my reading list')
+    await window.getByText('I stored the local server').waitFor()
+    await window.getByRole('button', { name: 'Send' }).waitFor()
+    await shot(window, 'local-server-stored')
+  })
+
   test('artifact screenshots', async ({ electronApp, window, agent, startMcpServer }) => {
     const notes = await startMcpServer({
       name: 'notes',
