@@ -1,6 +1,16 @@
 // Runs in a process of its own (see server-code.ts). Compiles the code from
 // stdin and never runs it.
 const { Script } = require('node:vm')
+const { Worker } = require('node:worker_threads')
+
+// The app holds the other end of pipe 3 and never writes to it. The pipe closes
+// when the app is gone, also after a crash. The compiler blocks this thread, so
+// a second one waits for that and ends the process.
+const endWithTheApp = `
+  const { Socket } = require('node:net')
+  new Socket({ fd: 3, readable: true }).on('close', () => process.kill(process.pid, 'SIGKILL')).resume()
+`
+new Worker(endWithTheApp, { eval: true }).unref()
 
 function errorOf(code) {
   try {

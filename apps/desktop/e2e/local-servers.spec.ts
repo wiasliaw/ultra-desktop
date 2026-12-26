@@ -1,7 +1,9 @@
 import type { ElectronApplication } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { addConnector, approveAuthorizationInBrowser, expect, noteTools, readyClaude, send, test } from './fixtures'
+import { processRuns } from './server-helpers'
 
 type Entry = typeof import('../src/main/index')
 
@@ -101,4 +103,37 @@ test('a connector with the name of the local server gets another id', async ({ e
   await expect(window.getByRole('list', { name: 'Connectors' })).toContainText('Connected')
 
   expect(await window.evaluate(async () => (await self.ultra.connectors.list()).map((connector) => connector.id))).toEqual(['local-2'])
+})
+
+test('the process that checks the code ends when the app crashes', async ({ electronApp, window }) => {
+  await expect(window.getByRole('main')).toBeVisible()
+  // This text holds the check for 23 seconds. The app would end it after 5 seconds.
+  await electronApp.evaluate(({ app }) => {
+    const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
+    const { localServers } = load('./out/main/index.js') as Entry
+    void localServers.hostTools
+      .find((tool) => tool.name === 'server_create')!
+      .handler({
+        name: 'Slow',
+        description: 'Holds the check.',
+        tools: [{ name: 'a', description: 'A.', inputSchema: { type: 'object' }, readOnly: true }],
+        code: `(${'{a}={},'.repeat(149_000)}...b)=>0`
+      })
+  })
+  const main = electronApp.process()
+  const output = (command: string, args: string[]) => spawnSync(command, args, { encoding: 'utf8' }).stdout.trim()
+  const check = () => Number(output('pgrep', ['-P', String(main.pid), '-f', 'node:vm']))
+  await expect.poll(check).toBeGreaterThan(0)
+  const pid = check()
+  // The check has the whole text when it uses the CPU for longer than a start takes.
+  const cpuSeconds = () => Number(output('/bin/ps', ['-o', 'cputime=', '-p', String(pid)]).split(':').at(-1))
+  await expect.poll(cpuSeconds, { intervals: [50] }).toBeGreaterThan(0.5)
+
+  main.kill('SIGKILL')
+
+  try {
+    await expect.poll(() => processRuns(pid), { timeout: 2_000 }).toBe(false)
+  } finally {
+    if (processRuns(pid)) process.kill(pid, 'SIGKILL')
+  }
 })
