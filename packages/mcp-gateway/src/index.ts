@@ -2,6 +2,7 @@ export const GATEWAY_PACKAGE_NAME = '@ultra-desktop/mcp-gateway'
 
 export { startAgentEndpoint } from './agent-endpoint.ts'
 export type { AgentEndpoint, AgentMcpServer, AgentToolCall, AgentToolEvent, HostTool } from './agent-endpoint.ts'
+export { connectorId } from './connector-id.ts'
 export { createMcpGateway } from './gateway.ts'
 export type { SecretStore } from './secret-store.ts'
 export type {

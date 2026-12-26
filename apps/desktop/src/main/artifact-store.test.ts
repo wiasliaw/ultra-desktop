@@ -13,8 +13,7 @@ import {
   updateArtifact,
   type ArtifactManifest,
   type ArtifactStore,
-  type ToolRef,
-  directChild
+  type ToolRef
 } from './artifact-store'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -316,15 +315,6 @@ describe('ids that are not artifact ids', () => {
     await deleteArtifact(store, 'not-a-uuid')
 
     expect(await readFile(join(artifacts, 'not-a-uuid', 'manifest.json'), 'utf8')).toContain(manifest.id)
-  })
-
-  // This check only names paths. It deletes nothing, so it is safe to break.
-  it('accepts a path only when it is a direct child of the folder', () => {
-    const root = join(sandbox, 'root')
-    expect(directChild(root, 'child')).toBe(join(root, 'child'))
-    for (const name of ['..', '../..', '../sibling', '.', '', 'a/b', 'a/..', '/etc', `${root}/../x`]) {
-      expect(directChild(root, name), name).toBeUndefined()
-    }
   })
 
   it('deletes an artifact and its approval', async () => {

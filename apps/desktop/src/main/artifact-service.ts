@@ -25,6 +25,7 @@ import {
   type ArtifactStore,
   type ToolRef
 } from './artifact-store'
+import { createTurns } from './turns'
 
 export const MAX_HTML_BYTES = 512 * 1024
 
@@ -95,16 +96,7 @@ export function createArtifactService(options: {
   // A click on Allow and a change by the agent both rewrite the approval of an
   // artifact. They run one after the other for each artifact, so neither one
   // decides from a state that the other one is about to replace.
-  const queues = new Map<string, Promise<unknown>>()
-  function inTurn<T>(id: string, work: () => Promise<T>): Promise<T> {
-    const run = (queues.get(id) ?? Promise.resolve()).then(work, work)
-    const settled = run.catch(() => undefined)
-    queues.set(id, settled)
-    void settled.then(() => {
-      if (queues.get(id) === settled) queues.delete(id)
-    })
-    return run
-  }
+  const inTurn = createTurns()
 
   async function describeTools(refs: readonly ToolRef[]): Promise<ToolRefView[]> {
     const connectors = await gateway.list()

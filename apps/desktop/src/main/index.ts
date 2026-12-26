@@ -8,7 +8,7 @@ import { AGENT_INSTRUCTIONS } from './agent-instructions'
 import { ARTIFACT_SCHEME } from './artifact-document'
 import { serveArtifacts } from './artifact-protocol'
 import { createArtifactService } from './artifact-service'
-import { createChatService, HOST_SERVER_NAME } from './chat-service'
+import { createChatService } from './chat-service'
 import { claudeSearchPath } from './claude-code'
 import { createConnectorListStore } from './connector-list-store'
 import { broadcast, registerIpc } from './ipc'
@@ -17,6 +17,7 @@ import { blockNameResolution, lockDownSession, lockDownWebContents } from './net
 import { createSafeStorageSecretStore } from './safe-storage-secret-store'
 import { SERVER_SCHEME } from './server-document'
 import { createServerRuntime } from './server-runtime'
+import { createServerService, RESERVED_IDS, type ServerService } from './server-service'
 import { userDataOverride } from './user-data'
 
 const userDataDir = userDataOverride(process.env)
@@ -40,6 +41,10 @@ const appUrl = devServerUrl ?? pathToFileURL(fileURLToPath(new URL('../renderer/
 // Nothing in the app starts a local server yet. The e2e tests reach the runtime
 // through this export. No page can.
 export const servers = createServerRuntime()
+
+// No screen approves a local server yet. The e2e tests do it through this
+// export, which exists as soon as the app window does.
+export let localServers: ServerService
 
 function createMainWindow(): void {
   const window = new BrowserWindow({
@@ -65,8 +70,7 @@ void app.whenReady().then(async () => {
   const gateway = createMcpGateway({
     secretStore: createSafeStorageSecretStore(join(userData, 'secrets'), safeStorage),
     connectorStore: createConnectorListStore(join(userData, 'connectors.json')),
-    // The agent sees the app's own tools under this name, so no connector can have it.
-    reservedIds: [HOST_SERVER_NAME],
+    reservedIds: RESERVED_IDS,
     openBrowser: (url) => shell.openExternal(url),
     log
   })
@@ -80,9 +84,10 @@ void app.whenReady().then(async () => {
     onAgentChange: ({ action, manifest }) =>
       chat.addItem({ kind: 'artifact', id: chat.nextId('artifact'), artifactId: manifest.id, title: manifest.title, action })
   })
+  localServers = createServerService({ store: { userDataDir: userData }, gateway })
   const chat = createChatService({
     gateway,
-    hostTools: artifacts.hostTools,
+    hostTools: [...artifacts.hostTools, ...localServers.hostTools],
     resolveAgent: (serverNames) => resolveAgentDefinition(agentEnv, AGENT_INSTRUCTIONS, serverNames),
     workspaceDir: join(userData, 'agent-workspace'),
     env: agentEnv,
