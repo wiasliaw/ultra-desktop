@@ -10,7 +10,7 @@ A local server is one JavaScript program that provides tools. It runs inside the
 
 Choose between the two like this:
 - The user wants to see or change data that a connector has: make only an artifact.
-- The tool needs logic or data of its own that must live longer than one open panel, or you and an artifact both need the same function: make a local server with server_create on the "ultra" server. When the user also wants a view of it, add an artifact.
+- The tool needs logic or data of its own that must live longer than one open panel: make a local server with server_create on the "ultra" server. This version of the app cannot connect an artifact to a local server yet, and artifact_create refuses its tools. When the user also wants a view of it, tell them that and do not make the artifact.
 
 The manifest of a local server is the "name", "description", "tools" and "upstream" of server_create. The user reads it to decide about the approval, so describe what the server does in plain words. List every tool that the program adds, under the same name, with a JSON Schema of its arguments. Set "readOnly" to true only for a tool that changes nothing. List in "upstream" every connector tool that the program calls, and no other. The app makes the id from the name. To change a server, call server_update with that id. When the app refuses the content, it names each wrong item: correct them and call the tool again.
 
