@@ -17,9 +17,11 @@ The user sees no change yet. No screen approves a server, and neither the agent 
 | Needs approval | The user did not approve this version, or a connector that it uses moved to another URL. | Refused. No line of the program runs. |
 | Running | The program started and added exactly the tools of its manifest. | Runs. |
 | Stopped | The app ended the program at a limit, or its process died. The state has the reason. | Starts the program again with empty memory, and then runs. |
-| Error | The start failed: the program threw, it took too long, its tools differ from the manifest, or the app cannot read its data. The state has the reason. | Refused with the reason, until an update, a new approval of changed content, an import, a restore or a new start of the app. |
+| Error | The start failed: the program threw, it took too long, its tools differ from the manifest, the app cannot use one of its schemas, or the app cannot read its data. The state has the reason. | Refused with the reason, until an update, an import, a restore or a new start of the app. |
 
 The app sends each change of a state to the app window, on one channel. An event has the id, the version, the state and the reason. A removal has only the id.
+
+An error also says who can correct it. The cause "program" is for the agent, with an update. The cause "data" is for the user, with an import or a restore: no update repairs a storage file that the app cannot read. The agent gets a different note for each one.
 
 ## What the product owner agreed to
 
@@ -36,11 +38,13 @@ These points were settled on 2026-12-28, before the build:
 
 ## The life of a server
 
-- **Start of the app.** The servers start after the app window loaded, all at the same time. One that fails or hangs does not hold the window or another server.
-- **Update.** The app checks the new content, lets the running call end, stops the program, copies the data into the snapshot, writes the new content, and starts the program when the approval stays. Wrong content changes nothing, and the program runs on.
+- **Start of the app.** The servers start after the app window loaded, all at the same time. One that fails or hangs does not hold the window or another server. When the app cannot read the list of connectors, only the servers with an upstream tool do not start.
+- **Start of a server.** Before the first line of the program runs, the app checks each `inputSchema`: a `pattern` must be valid, and a `$ref` must lead to a part of the same schema. Without this check, the server would run and its calls would fail.
+- **One app for each user data folder.** A second app on the same folder ends at once, and the first one shows its window. Each app holds the data of its servers in memory and writes the whole file, so two apps would delete each other's changes. The review saw this happen. The lock belongs to the folder, so a development build with a folder of its own runs beside the app.
+- **Update.** The app checks the new content, lets the running call end, stops the program, copies the data into the snapshot, writes the new content, and starts the program when the approval stays. Wrong content changes nothing, and the program runs on. When the app cannot read the storage file, the last good snapshot stays. While an update waits for a running call, no other server can be created or updated. That takes 10 seconds at the most. We accept it, because both would otherwise decide about the same ids at the same time.
 - **Export.** The file has a format mark and all entries. The program runs on, because the file on the disk always has each change that the program knows as stored.
-- **Import and restore.** The app checks the whole file first. A file with a wrong format changes nothing. Then the program stops, its data changes, and it starts again. A program can hold old data in its variables, so it must not run on. A restore keeps the snapshot, so the user can restore again. An import makes no snapshot.
-- **Remove.** The program ends at once, also in a call, and its folder goes away with the code, the approval, the data and the snapshot.
+- **Import and restore.** The app checks the whole file first. A file with a wrong format changes nothing. A path that is not a normal file, for example a pipe, is refused. Then the program stops, its data changes, and it starts again. A program can hold old data in its variables, so it must not run on. A restore keeps the snapshot, so the user can restore again. An import makes no snapshot.
+- **Remove.** The program ends at once, also in a call, and its folder goes away with the code, the approval, the data and the snapshot. A program that is in its start is the exception: the removal waits for the end of the start, for 10 seconds at the most. A folder that lost its manifest can be removed too, and its id is free again.
 - **Quit.** All programs end at once. The app has nothing to save, because each `set` is on the disk before the program hears about it.
 
 ## Storage
@@ -56,7 +60,18 @@ A program has four functions. Each one returns a promise.
 
 The data is one JSON file in the folder of the server. Each value is stored as the text of its JSON, so the main process never builds the data of a program.
 
-**The way of a request.** The program asks the page around it. The page has a copy of the data and answers each read itself. Changes wait in the page. The main process asks the page for the next step, writes it, and asks again. One step holds up to 1,000 changes and makes one write of the file. A program cannot send faster than the main process works, because the main process only takes one step at a time. The page still has no preload script and no IPC channel.
+**The way of a request.** The program asks the page around it. The page has a copy of the data and answers each read itself. Changes wait in the page. The main process asks the page for the next step, writes it, and asks again. One step holds up to 1,000 changes and makes one write of the file. A program cannot send faster than the main process works, because the main process only takes one step at a time. The page still has no preload script and no IPC channel. The main process checks each step again, also its total size, because a program could take over its page.
+
+**The pace.** A program that changes its storage between two calls, for example in a timer, has 10 seconds of work on the disk. After that it gets 1 percent of the time: about two small changes each second. Without this limit, a loop would write for as long as the app runs, and nobody would see it.
+
+- Work during a call or a start never waits and uses none of the 10 seconds. The time limit of the call ends it.
+- A change that waits goes on at once when a call begins.
+- The program hears about a finished change at once, so a read never waits behind it.
+- The 10 seconds belong to the server and not to one run of the program. They come back with the time, at 1 percent, and after an update, an import, a restore or a new start of the app.
+
+The first version counted the work of the calls too. An honest program that awaited 800 changes in each call failed at its third call, with the time limit as the reason.
+
+**A failed write.** The program gets a short reason with the code of the system, for example "The app could not write the storage (ENOSPC)." The full message goes to the log of the app, because it holds the path of the file and with it the name of the user.
 
 ## The numbers
 
@@ -67,15 +82,16 @@ The agent chose each number. The product owner can overturn it. All are in `serv
 | One start or one call | 10 seconds | Not changed. |
 | Memory of one server | 512 MB | Not changed. |
 | Answer of one call | 5,000,000 characters | Not changed. The main process does not parse it any more, so its content does no harm. |
-| Arguments of one call | 1,000,000 characters | The main process holds the arguments of each open call. 100 calls of this size stay below the 256 MB of growth that end all servers, when each character takes one byte. |
+| Arguments of one call | 1,000,000 characters | The same as one value of the storage. |
+| Arguments of all open calls of one server | 2,000,000 characters | The main process holds them until the call ends, with up to 3.9 bytes for each character. 11 servers at this limit need about 86 MB by calculation, and the main process grew by 117 MB in the test. The watchdog ends all servers at 256 MB. Before this limit, 100 calls with 1,000,000 characters each did that. |
 | Open calls of one server | 100 | Each waits up to 10 seconds, so the last one already waits minutes. More calls only fill memory. |
 | Data of one server | 5,000,000 characters of keys and values | Each change writes the whole file. At this size a write takes about 7 ms. |
 | Keys | 10,000 | A list of all keys stays small, and so does the work for each write. |
 | Length of a key | 200 characters | Enough for an id or a path. |
 | One value | 1,000,000 characters | One step with a few of them does not hold the main process for long. |
 | Requests that wait | 10,000 requests and 5,000,000 characters | One program can store all of its keys at once. More than its whole storage never waits. |
-| Changes in one step | 1,000 | One write for many small changes. See the measurements. |
-| Work on the disk | 10 seconds of credit, and 1 percent of the time after that | One call can use all of its time for changes. A loop in the background gets about one small change every half second. Without this, it would write for as long as the app runs. |
+| Changes in one step | 1,000 changes and 5,000,000 characters | One write for many small changes. See the measurements. The size is that of all requests that wait. |
+| Work on the disk between two calls | 10 seconds, and 1 percent of the time after that | The same time as for one call. See "The pace". |
 | Size of an import file | 30,201,000 bytes | The largest file that an export can have. |
 
 Characters are counted and not bytes, because the count costs nothing in the page.
@@ -123,6 +139,18 @@ Cost: the page holds a second copy of the data, at most 5,000,000 characters.
 
 Without the steps of 1,000 changes, 1,000 changes together would take as long as one after the other: about 4 seconds of the 10 that a call has.
 
+The pace, in the app, with a storage of 4,000,000 two-byte characters:
+
+| A loop of large changes between two calls | Result |
+|---|---|
+| First 2 seconds | 79 writes |
+| 4 seconds, after 14 seconds of the loop | 2 writes |
+| A call with 50 awaited changes, before the loop | 1,006 ms |
+| The same call while the loop waits | 2,200 ms. The change of the loop that waited goes on, and the two take turns |
+| The same call after the loop | 1,045 ms |
+
+A call with 600 awaited small changes, 8 times in a row, took 2.8 to 3.0 seconds each time.
+
 A loop that changed four values of 999,000 two-byte characters made the main process grow by 224 MB when each write joined the whole file into one text. That is close to the 256 MB of the watchdog. The app now keeps each entry as bytes and writes the parts. The same loop then grew it by 82 and 99 MB in two runs.
 
 ### Start and quit
@@ -137,6 +165,17 @@ Ten starts of the app for each column. Median, and the range.
 
 - **The window does not wait.** When the servers started together with the window, the window took 390 ms. So they start after it.
 - **The quit takes about 57 ms longer with 10 servers.** That is the time that Electron needs to end 10 more processes. Our own code takes 6 to 16 ms of it. We tried to leave the end to Electron, and to kill the processes first: both took the same time.
+
+### A start with full storages
+
+The independent review measured this. Each server held 4,995,000 two-byte characters. An app without a server has about 215 MB.
+
+| Servers | Result | Highest memory of the main process |
+|---|---|---|
+| 5 | All running | 489 MB |
+| 10, three runs | All running | 645, 879 and 725 MB |
+
+The watchdog did not act, but we do not know how far away it was. Look at this again before a user can have more than 10 servers with much data.
 
 ### One server
 
@@ -153,7 +192,7 @@ The first server costs more than before. We did not look for the cause. This run
 
 ## Protections and their tests
 
-Each test starts the server in the way of the app: the agent tool stores it, the approval function approves it, and the service starts it. We broke each protection once, and the test failed.
+Each test in the app starts the server in the way of the app: the agent tool stores it, the approval function approves it, and the service starts it. A unit test runs no program, and its row says so. We broke each protection once, and the test failed.
 
 | Protection | What we broke | Test that failed |
 |---|---|---|
@@ -166,6 +205,12 @@ Each test starts the server in the way of the app: the agent tool stores it, the
 | Number of storage requests | The page takes each request | "the page refuses storage requests that are too many or too large, and they never reach the main process" |
 | Size of storage requests | The page takes each size | The same test |
 | No parse of an answer | The main process parses each answer | "answers with millions of empty lists do not end another server" |
+| The main process checks each step | It takes a step without the check | "refuses a step with …", 8 of 12 unit tests. The other 4 steps fail without the check too |
+| No write after a stop | A stop does not wait for the last write | "an update, an import and a restore during a flood of changes leave exactly the data that they should", and a unit test |
+| No write after a new page | A new page does not wait for the last write of the old one | "is over before the next page reads the storage", a unit test. The app loads the page more slowly than it writes, so a test in the app does not show it |
+| An approval counts only for a URL that the user saw | The approval takes any value that the object gives for the name | "takes no answer for a connector whose id is a name of each object, when the screen showed no URL for it", a unit test |
+| One app for each user data folder | The second app runs | "a second app on the same user data folder ends, shows the window of the first one, and changes no data" |
+| The pace never delays a call | The work of a call counts like any other | "a call that awaits hundreds of changes succeeds each time" |
 
 Network and tokens have several layers. A test of the attack alone passes while one layer still holds, so each layer has a test of its own.
 
@@ -175,28 +220,31 @@ The tests are in `server-floods.spec.ts` and run one after the other. The memory
 
 | Test | Highest memory of the main process | What happened |
 |---|---|---|
-| 26 loops over names that a program must not have | 213 to 217 MB | The names do not exist |
-| Small reads of the storage | 252 MB | 560,391 reads in 6 seconds, none in the main process |
-| Large reads | 251 MB | 9,791 reads |
-| Lists of 9,000 keys | 251 MB | 16,745 lists |
-| Large changes, one after the other | 329 MB | 437 changes |
-| Small changes that nobody awaits | 319 MB | The server ended at its own 512 MB |
-| Large changes that nobody awaits | 371 MB | 4,460 changes sent |
-| Changes that are too large | 252 MB | 3,222 changes, all refused in the page |
-| 10,050 and 50 large requests at once | 248 MB | The page refused what was over the limit |
-| 40 answers with 1.6 million empty lists | 297 MB | The second server kept its memory |
-| 40 answers of 4.9 million two-byte characters | 345 MB | The second server kept its memory |
-| A program that fills its memory | 222 MB | It ended at its limit |
-| A program that never ends its start | 224 MB | State "error" after 10 seconds |
-| An argument that holds the check of a pattern | 222 MB | The call failed after 10 seconds |
-| The page fills the main process on purpose | 508 MB | The watchdog ended the server |
-| The main process takes 400 MB on purpose, during a call and a start | 624 MB | The watchdog ended both. Both started again |
-| The main process takes 400 MB on purpose, then a server starts | 620 MB | The new server stayed |
-| The main thread blocks for 9 seconds on purpose | 227 MB | The watchdog ended the server |
+| 26 loops over names that a program must not have | 214 MB | The names do not exist |
+| Small reads of the storage | 248 MB | 533,623 reads in 6 seconds, none in the main process |
+| Large reads | 248 MB | 9,872 reads |
+| Lists of 9,000 keys | 248 MB | 17,586 lists |
+| Large changes, one after the other | 326 MB | 241 changes |
+| Small changes that nobody awaits | 314 MB | The server ended at its own 512 MB |
+| Large changes that nobody awaits | 366 MB | 4,200 changes sent |
+| Changes that are too large | 248 MB | 3,133 changes, all refused in the page |
+| Large changes for 18 seconds, then calls | 332 MB | The loop got slow, the calls did not |
+| A flood of changes, with 4 updates, 4 imports and 4 restores | 315 MB | The storage held exactly the data of the snapshot or the file |
+| The largest arguments that can wait, for 11 servers | 358 MB | All calls succeeded. The process began at 245 MB |
+| 10,050 and 50 large requests at once | 243 MB | The page refused what was over the limit |
+| 40 answers with 1.6 million empty lists | 293 MB | The second server kept its memory |
+| 40 answers of 4.9 million two-byte characters | 342 MB | The second server kept its memory |
+| A program that fills its memory | 214 MB | It ended at its limit |
+| A program that never ends its start | 220 MB | State "error" after 10 seconds |
+| An argument that holds the check of a pattern | 219 MB | The call failed after 10 seconds |
+| The page fills the main process on purpose | 511 MB | The watchdog ended the server |
+| The main process takes 400 MB on purpose, during a call and a start | 619 MB | The watchdog ended both. Both started again |
+| The main process takes 400 MB on purpose, then a server starts | 616 MB | The new server stayed |
+| The main thread blocks for 9 seconds on purpose | 223 MB | The watchdog ended the server |
 
 The storage tests fill the storage first, so they begin at about 250 MB.
 
-A program that sends requests and never waits fills its own memory and ends at its limit. A loop that waits runs on in the background, and the app window answered within 28 ms at the slowest.
+A program that sends requests and never waits fills its own memory and ends at its limit. A loop that waits runs on in the background, and the app window answered within 23 ms at the slowest. All numbers of this table come from one run.
 
 ## Options that lost
 
@@ -228,7 +276,9 @@ A program that sends requests and never waits fills its own memory and ends at i
 ### The gateway
 
 - **Call `callTool(id, { tool, args, version })`.** Take `version` from the same `read(id)` that gave the tool list and the read-only mark. When the server changed since then, the app refuses the call, and no line of the new program runs for it.
-- **Do not refuse a call because the server is stopped.** The next call is what starts it. `connector-in-session.md` says to refuse a stopped server before an approval card. With the states of this document, that rule is for "needs approval" and "error".
+- **Do not refuse a call because the server is stopped.** The next call is what starts it. The rule of `connector-in-session.md` to refuse a call before an approval card is for "needs approval" and "error".
+- **The arguments of all open calls have one limit for each server.** A caller that sends several large calls together gets a refusal and must wait for one of them.
+- **`callTool` always gives a result.** When the app cannot check the server, for example because the connector list cannot be read, the result is a failure with a reason.
 - **The answer is text from a program.** `{ ok: true, json }` holds what the program returned. Do not parse it in the main process, also not to check it or to log it. The process of the server makes the text, so it can be anything, also text that is not JSON. The MCP packages parse what passes through them, so measure this path again with the empty lists.
 - **The derived read-only mark does not exist yet.** `read(id)` gives the mark of the agent.
 - **An event is the sign for `tools/list_changed`.** An event with a new version, a new state or a removal means that the list can differ. `emit` in `index.ts` is the place.
@@ -240,7 +290,9 @@ A program that sends requests and never waits fills its own memory and ends at i
 - **Restore can say that no snapshot exists.** The service has no function that asks this without a restore.
 - **Import replaces all data and makes no snapshot.** The screen must ask first.
 - **An import checks the form and the sizes, not the values.** When a value is not JSON, `get` fails inside the program.
-- **A damaged server can only be removed.** `read` fails for it, and `remove` works.
+- **A damaged server can only be removed.** `read` fails for it, and `remove` works, also for a folder without a manifest.
+- **An error with the cause "data" needs the user.** Offer an import and a restore there. The agent cannot repair it.
+- **A removal and an update can take up to 10 seconds.** See "The life of a server".
 - **The path for an export or an import must come from the user**, for example from the system dialog. The functions take any path. Nothing in the app window or the agent tools reaches them today.
 
 ### Tools of other connectors
@@ -255,8 +307,11 @@ A program that sends requests and never waits fills its own memory and ends at i
 - We wrote each program. One machine and one macOS version.
 - Not tested: a full disk, a disk that is slower than ours, sleep and wake, a signed app, more than 11 servers at once.
 - A failed write is tested with a folder in the place of the file. The program gets the reason and keeps the old data.
-- The slow pace after 10 seconds of work on the disk is tested with a false clock and not in the app. With a large storage, a loop can still write about 9 MB each second without an end. That is a calculation: 12 MB in 14 ms, and 1 percent of the time. Nothing tells the user about it.
-- A removal deletes several files, one after the other. When the app dies in the middle, the server is damaged, and the user can remove it again. We did not test that moment.
+- With a large storage, a loop can still write about 9 MB each second without an end. That is a calculation: 12 MB in 14 ms, and 1 percent of the time. Nothing tells the user about it. During a call there is no limit but the time of the call.
+- A removal deletes several files, one after the other. When the app dies in the middle, the server is damaged or its manifest is gone, and the user can remove it again. We tested both states, and not the moment itself.
+- The check of a schema at the start does not find each problem. A schema whose parts call each other without end, for example through `allOf`, still fails at the call.
+- These tables have no file with the raw results: the answers, the reads, the changes with a joined text, the window that started together with the servers (390 ms), our own part of the quit (6 to 16 ms), the full storages, the calls after a loop, and the programs that try to harm the app. The numbers come from the output of single runs. The tests print the last two again.
+- The development mode now watches each file of the page script. We did not run that mode.
 - The table of answers comes from one run for each row, with the code from before this work. The test repeats the first case with 40 answers and the new code.
 
 ## How to repeat
