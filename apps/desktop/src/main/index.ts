@@ -25,6 +25,14 @@ if (userDataDir) {
   app.setPath('userData', userDataDir)
 }
 
+// The lock belongs to the user data folder. Two apps on one folder would each write the files of it from their own copy
+// in memory, and data that one of them reported as stored would be gone.
+const isOnlyApp = app.requestSingleInstanceLock()
+if (!isOnlyApp) {
+  console.log('Ultra Desktop already runs with this user data folder.')
+  app.quit()
+}
+
 keepSystemKeychain(app.commandLine, process.env)
 
 protocol.registerSchemesAsPrivileged([ARTIFACT_SCHEME, SERVER_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true } })))
@@ -59,10 +67,15 @@ function createMainWindow(): Promise<void> {
   lockDownWebContents(window.webContents, appUrl)
   // The app stays open while any window exists, and a local server runs in a hidden one.
   window.once('closed', () => app.quit())
+  app.on('second-instance', () => {
+    if (window.isDestroyed()) return
+    if (window.isMinimized()) window.restore()
+    window.show()
+  })
   return window.loadURL(appUrl).catch((error: unknown) => log.warn(`the app window did not load: ${String(error)}`))
 }
 
-void app.whenReady().then(async () => {
+async function startApp(): Promise<void> {
   const userData = app.getPath('userData')
   await lockDownSession(session.defaultSession, devServerUrl && new URL(devServerUrl).origin)
   const gateway = createMcpGateway({
@@ -100,7 +113,9 @@ void app.whenReady().then(async () => {
   })
   registerIpc({ gateway, chat, artifacts, env: process.env })
   // The processes of the servers would slow down the window, and the window hears how each start ends.
-  void createMainWindow().then(() => localServers.startAll())
+  void createMainWindow()
+    .then(() => localServers.startAll())
+    .catch((error: unknown) => log.warn(`the local servers did not start: ${String(error)}`))
 
   // The agent is a child process tree. It must not outlive the app.
   let agentStopped = false
@@ -114,4 +129,6 @@ void app.whenReady().then(async () => {
       app.quit()
     })
   })
-})
+}
+
+if (isOnlyApp) void app.whenReady().then(startApp)

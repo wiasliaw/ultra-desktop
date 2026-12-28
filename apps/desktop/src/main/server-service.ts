@@ -3,10 +3,10 @@ import type { LocalServerEvent, LocalServerStatus } from '../shared/local-server
 import type { ToolRef } from './artifact-store'
 import { HOST_SERVER_NAME } from './chat-service'
 import { codeProblem } from './server-code'
-import { MAX_OPEN_CALLS } from './server-limits'
-import { createServerRuns, type CallResult, type ToolCall } from './server-runs'
+import { count, MAX_ARGUMENTS_LENGTH, MAX_OPEN_ARGUMENTS_LENGTH, MAX_OPEN_CALLS } from './server-limits'
+import { createServerRuns, type CallResult } from './server-runs'
 import type { ServerRuntime } from './server-runtime'
-import { readExport, readStorage, writeExport, writeStorage, type Entries } from './server-storage'
+import { codeOf, readExport, readStorage, writeExport, writeStorage, type Entries } from './server-storage'
 import {
   createServer,
   dataFiles,
@@ -51,6 +51,13 @@ export interface SeenServer {
   readonly upstreamUrls: Readonly<Record<string, string>>
 }
 
+export interface ToolCall {
+  readonly tool: string
+  readonly args: Readonly<Record<string, unknown>>
+  /** The version that the caller checked. The call runs on this version or not at all. */
+  readonly version: string
+}
+
 export type ApproveServerError =
   | ReadServerError
   /** The agent changed the server after the screen appeared. */
@@ -79,7 +86,7 @@ export interface ServerService {
   importData(id: string, path: string): Promise<Result<ServerView, DataError>>
   /** Goes back to the storage from before the last change by the agent. The snapshot stays. */
   restoreData(id: string): Promise<Result<ServerView, DataError>>
-  /** Deletes the server with its code, its approval, its storage and its snapshot. */
+  /** Deletes the server with its code, its approval, its storage and its snapshot. Also deletes a folder that holds no server. */
   remove(id: string): Promise<Result<undefined, ReadServerError>>
   /** Ends all programs at once, when the app quits. */
   close(): void
@@ -120,12 +127,16 @@ const DEFINITION_PROPERTIES = {
 } as const
 
 const NO_PATH_TO_TOOLS = 'This version of the app cannot call its tools from the chat or from an artifact yet. Tell the user that.'
-const STATE_NOTES: Record<LocalServerStatus['state'], string> = {
+const noteOf = (status: LocalServerStatus): string => (status.state === 'error' ? ERROR_NOTES[status.cause] : STATE_NOTES[status.state])
+const STATE_NOTES: Record<Exclude<LocalServerStatus['state'], 'error'>, string> = {
   'needs-approval':
     'Stored, needs approval. This version of the app has no screen for the approval yet, so the server does not run and nobody can use its tools now. Tell the user that.',
   running: `Stored. The approval of the user still counts, and the server runs. ${NO_PATH_TO_TOOLS}`,
-  stopped: `Stored. The approval of the user still counts. The server stopped for the given reason and starts again at the next call. ${NO_PATH_TO_TOOLS}`,
-  error: 'Stored. The approval of the user still counts, but the server did not start for the given reason. Correct it with server_update.'
+  stopped: `Stored. The approval of the user still counts. The server stopped for the given reason and starts again at the next call. ${NO_PATH_TO_TOOLS}`
+}
+const ERROR_NOTES = {
+  program: 'Stored. The approval of the user still counts, but the server did not start for the given reason. Correct it with server_update.',
+  data: 'Stored. The approval of the user still counts, but the server does not run, because the app cannot read its data. No server_update corrects that. The user can import or restore the data, and this version of the app has no screen for it yet. Tell the user that.'
 }
 
 export function createServerService(options: {
@@ -149,8 +160,8 @@ export function createServerService(options: {
     return new Map((await gateway.list()).map((connector) => [connector.id, connector.url]))
   }
 
-  const runs = createServerRuns({ store, runtime, connectorUrls, emit })
-  const openCalls = new Map<string, number>()
+  const runs = createServerRuns({ store, runtime, connectorUrls, emit, log })
+  const openCalls = new Map<string, { calls: number; length: number }>()
 
   /** Also starts or stops the program, so the state is never older than the server that it belongs to. */
   async function viewOf(server: StoredServer): Promise<ServerView> {
@@ -242,6 +253,7 @@ export function createServerService(options: {
       // The URLs come after the tool lists. When a connector moved to another
       // server before its list arrived, its URL differs from the approved one.
       const kept = keptApproval(current, next, { urls: await connectorUrls(), upstreamWrites: upstream.writes })
+      // Waits for the running call, and each other create and update waits with it, at most for the time limit of the call.
       await runs.stop(current.manifest.id, 'The agent changed the server. Read its tools again and repeat the call.', 'after-the-call')
       return { ok: true, value: await updateServer(store, current, next, kept) } as const
     }).catch(async (error: unknown) => {
@@ -249,7 +261,7 @@ export function createServerService(options: {
       await read(id)
       throw error
     })
-    // Outside of the turn for the ids: a program that does not start must not hold a new server.
+    // Outside of the turn for the ids: the start of the new program holds no other server.
     return updated.ok ? { ok: true, value: { changed: true, server: await viewOf(updated.value) } } : updated
   }
 
@@ -308,7 +320,7 @@ export function createServerService(options: {
     await runs.stop(id, 'The user replaced the data of the server. Repeat the call.', 'after-the-call')
     const problem = await writeStorage(dataFiles(store, id).storage, entries).then(
       () => undefined,
-      (error: Error) => `The app could not write the storage: ${error.message}`
+      (error: unknown) => `The app could not write the storage (${codeOf(error)}).`
     )
     const view = await viewOf(server)
     return problem === undefined ? { ok: true, value: view } : { ok: false, error: { kind: 'file', problem } }
@@ -326,31 +338,43 @@ export function createServerService(options: {
         const { manifest, version } = server.value
         if (seen.version !== version) return { ok: false, error: { kind: 'changed' } }
         const connectors = [...new Set(manifest.upstream.map(({ connector }) => connector))]
-        const notSeen = connectors.filter((connector) => !seen.upstreamUrls[connector])
+        // Each object also has the names of its prototype, and "constructor" is a valid id of a connector.
+        const wasSeen = (connector: string) => Object.hasOwn(seen.upstreamUrls, connector) && typeof seen.upstreamUrls[connector] === 'string' && seen.upstreamUrls[connector] !== ''
+        const notSeen = connectors.filter((connector) => !wasSeen(connector))
         if (notSeen.length > 0) return { ok: false, error: { kind: 'url-not-seen', connectors: notSeen } }
         const upstreamUrls = Object.fromEntries(connectors.map((connector) => [connector, seen.upstreamUrls[connector]!]))
         await writeServerApproval(store, manifest.id, { version, upstreamUrls, approvedAt: new Date().toISOString() })
         return read(id)
       }),
 
-    async callTool(id, call) {
-      const open = openCalls.get(id) ?? 0
-      if (open >= MAX_OPEN_CALLS) return { ok: false, message: `${MAX_OPEN_CALLS} calls of this server did not end yet. Wait for one of them.` }
-      openCalls.set(id, open + 1)
+    async callTool(id, { tool, args: givenArgs, version }) {
+      const args = JSON.stringify(givenArgs)
+      if (args.length > MAX_ARGUMENTS_LENGTH) return { ok: false, message: `The arguments are longer than ${count(MAX_ARGUMENTS_LENGTH)} characters.` }
+      const open = openCalls.get(id) ?? { calls: 0, length: 0 }
+      if (open.calls >= MAX_OPEN_CALLS) return { ok: false, message: `${MAX_OPEN_CALLS} calls of this server did not end yet. Wait for one of them.` }
+      if (open.length + args.length > MAX_OPEN_ARGUMENTS_LENGTH) {
+        return { ok: false, message: `The arguments of the calls that did not end yet are together longer than ${count(MAX_OPEN_ARGUMENTS_LENGTH)} characters. Wait for one of them.` }
+      }
+      open.calls += 1
+      open.length += args.length
+      openCalls.set(id, open)
       try {
         // The turn ends when the call is in the queue of the program, so a long call holds only the calls behind it.
         const { result } = await inTurn(id, async () => {
           const running = runs.serverOf(id)
           const server = running ? ({ ok: true, value: running } as const) : await readServer(store, id)
-          if (server.ok) return runs.call(server.value, call)
+          if (server.ok) return runs.call(server.value, { tool, args, version })
           const message = server.error.kind === 'damaged' ? `The files of the local server "${id}" are damaged.` : `No local server has the id "${id}".`
           return { result: { ok: false, message } as const }
         })
         return await result
+      } catch (error) {
+        log.warn(`the local server ${id} got no call: ${String(error)}`)
+        return { ok: false, message: 'The app cannot check this server now, for example because it cannot read the list of connectors. Try again later.' }
       } finally {
-        const left = openCalls.get(id)! - 1
-        if (left > 0) openCalls.set(id, left)
-        else openCalls.delete(id)
+        open.calls -= 1
+        open.length -= args.length
+        if (open.calls === 0) openCalls.delete(id)
       }
     },
 
@@ -385,9 +409,8 @@ export function createServerService(options: {
 
     remove: (id) =>
       inTurn(id, async () => {
-        const server = await readServer(store, id)
-        if (!server.ok && server.error.kind === 'not-found') return server
-        const known = ServerIdSchema.parse(id)
+        const known = (await serverIds(store)).find((candidate) => candidate === id)
+        if (known === undefined) return { ok: false, error: { kind: 'not-found', id } }
         await runs.stop(known, 'The user removed the server.', 'now')
         await deleteServer(store, known)
         runs.announceRemoval(known)
@@ -399,9 +422,8 @@ export function createServerService(options: {
 }
 
 function stored(result: 'created' | 'updated' | 'unchanged', { manifest, ...server }: ServerView): ToolResult {
-  const { state } = server
   const reason = 'reason' in server ? server.reason : undefined
-  return textResult(JSON.stringify({ id: manifest.id, result, state, reason, note: STATE_NOTES[state] }))
+  return textResult(JSON.stringify({ id: manifest.id, result, state: server.state, reason, note: noteOf(server) }))
 }
 
 function textResult(text: string, isError = false): ToolResult {

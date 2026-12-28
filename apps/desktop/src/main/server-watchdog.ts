@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { MEMORY_LIMIT_MB } from './server-limits'
-import { BEATS, CHECK_MS, SWEEPS, type WatchdogMessage } from './server-watchdog-limits'
+import { CHECK_MS, type WatchdogMessage } from './server-watchdog-limits'
 import startThread from './server-watchdog-thread?nodeWorker'
 
 export interface Watch {
@@ -17,15 +17,17 @@ export interface ServerWatchdog {
   watch(pid: number, end: (reason: string) => void): Watch
 }
 
+const sharedNumber = () => new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+
 export function createServerWatchdog(): ServerWatchdog {
   const watched = new Map<number, (reason: string) => void>()
-  const shared = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT))
+  const beats = sharedNumber()
   let tellThread: ((message: WatchdogMessage) => void) | undefined
 
   const start = () => {
-    const thread = startThread({ workerData: shared.buffer })
+    const thread = startThread({ workerData: beats.buffer })
     setInterval(() => {
-      Atomics.add(shared, BEATS, 1)
+      Atomics.add(beats, 0, 1)
       if (watched.size === 0) return
       for (const { pid, memory } of app.getAppMetrics()) {
         if (memory.workingSetSize > MEMORY_LIMIT_MB * 1024) watched.get(pid)?.(`The server used more than ${MEMORY_LIMIT_MB} MB of memory.`)
@@ -39,15 +41,15 @@ export function createServerWatchdog(): ServerWatchdog {
       // A signal to process 0 goes to the app itself.
       if (pid <= 0) throw new Error('The page of the server has no process.')
       const tell = (tellThread ??= start())
-      const sweeps = Atomics.load(shared, SWEEPS)
+      const ended = sharedNumber()
       watched.set(pid, end)
-      tell({ pid, runs: true })
+      tell({ pid, runs: true, ended: ended.buffer })
       return {
         stop() {
           watched.delete(pid)
           tell({ pid, runs: false })
         },
-        endedForAll: () => Atomics.load(shared, SWEEPS) !== sweeps
+        endedForAll: () => Atomics.load(ended, 0) === 1
       }
     }
   }

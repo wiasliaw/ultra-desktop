@@ -1,12 +1,14 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { MAX_KEY_LENGTH, MAX_STORAGE_KEYS, MAX_VALUE_LENGTH, STORAGE_CAPACITY } from './server-limits'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MAX_CHANGES_IN_ONE_STEP, MAX_KEY_LENGTH, MAX_STORAGE_KEYS, MAX_VALUE_LENGTH, STORAGE_CAPACITY } from './server-limits'
 import { openStorage, readExport, readStorage, writeExport, writeStorage, type Entries, type ServerStorage, type StorageChange } from './server-storage'
 import { createOwnedFolder } from './testing/owned-folder'
 
 let folder: Awaited<ReturnType<typeof createOwnedFolder>>
 let file: string
+const warn = vi.fn()
 
 beforeEach(async () => {
   folder = await createOwnedFolder()
@@ -17,7 +19,7 @@ beforeEach(async () => {
 afterEach(() => folder.remove())
 
 async function open(): Promise<ServerStorage> {
-  const storage = await openStorage(file)
+  const storage = await openStorage(file, { warn })
   if (!storage.ok) throw new Error(storage.error)
   return storage.value
 }
@@ -54,7 +56,8 @@ describe('openStorage', () => {
     const keys = Array.from({ length: STORAGE_CAPACITY / MAX_VALUE_LENGTH }, (_, i) => String(i))
 
     // The keys count too, so the last value does not fit.
-    expect(await storage.change(keys.map((key, i) => set(i, key, value)))).toMatchObject([...keys.slice(1).map(() => ({ ok: true })), full])
+    for (const key of keys.slice(0, -1)) expect(await storage.change([set(1, key, value)])).toMatchObject([{ ok: true }])
+    expect(await storage.change([set(1, keys.at(-1)!, value)])).toMatchObject([full])
     expect(await storage.change([set(1, 'small', '1'), remove(2, '0'), set(3, '4', value), set(4, '5', value)])).toMatchObject([{ ok: true }, { ok: true }, { ok: true }, full])
     // A smaller value in the place of a larger one gives room again.
     expect(await storage.change([set(1, '4', '1'), set(2, '5', value)])).toMatchObject([{ ok: true }, { ok: true }])
@@ -65,8 +68,36 @@ describe('openStorage', () => {
     const storage = await open()
     const changes = Array.from({ length: MAX_STORAGE_KEYS }, (_, i) => set(i, `key ${i}`, '1'))
 
-    expect((await storage.change(changes)).every(({ ok }) => ok)).toBe(true)
+    for (let i = 0; i < changes.length; i += MAX_CHANGES_IN_ONE_STEP) {
+      expect((await storage.change(changes.slice(i, i + MAX_CHANGES_IN_ONE_STEP))).every(({ ok }) => ok)).toBe(true)
+    }
     expect(await storage.change([set(1, 'one more', '1'), set(2, 'key 1', '2')])).toMatchObject([{ ok: false }, { ok: true }])
+  })
+
+  // The page of the app sends none of these. A program that took over its page can.
+  it.each<[string, unknown]>([
+    ['no list', { request: 1, op: 'set', key: 'a', json: '1' }],
+    ['an empty list', []],
+    ['a list with a hole', [set(1, 'a', '1'), null]],
+    ['a read', [{ request: 1, op: 'list' }]],
+    ['a request without a number', [{ ...set(1, 'a', '1'), request: '1' }]],
+    ['a value that is not a text', [{ ...set(1, 'a', '1'), json: [1] }]],
+    ['no value', [{ request: 1, op: 'set', key: 'a' }]],
+    ['an empty key', [set(1, '', '1')]],
+    ['a long key', [remove(1, 'k'.repeat(MAX_KEY_LENGTH + 1))]],
+    ['a long value', [set(1, 'a', 'x'.repeat(MAX_VALUE_LENGTH + 1))]],
+    ['too many changes', Array.from({ length: MAX_CHANGES_IN_ONE_STEP + 1 }, (_, i) => set(i, 'a', '1'))],
+    // Each change is small enough, and the storage would hold the last one. The keys count too.
+    ['too many characters', Array.from({ length: 5 }, (_, i) => set(i, 'a', 'x'.repeat(MAX_VALUE_LENGTH)))]
+  ])('refuses a step with %s, and changes nothing', async (_, step) => {
+    const storage = await open()
+    await storage.change([set(1, 'a', '"old"')])
+
+    await expect(storage.change(step)).rejects.toThrow()
+
+    expect(await stored()).toEqual({ a: '"old"' })
+    expect(await storage.change([set(2, 'b', '1')])).toEqual([{ request: 2, ok: true }])
+    expect(await stored()).toEqual({ a: '"old"', b: '1' })
   })
 
   it('fails each change of a write that fails, and keeps the old data', async () => {
@@ -76,15 +107,17 @@ describe('openStorage', () => {
     await mkdir(`${file}.tmp`)
 
     expect(await storage.change([set(2, 'a', '2'), remove(3, 'a')])).toEqual(
-      [2, 3].map((request) => ({ request, ok: false, message: expect.stringMatching(/^The app could not write the storage: EISDIR/) as unknown }))
+      // The path of the file holds the name of the user, so the program does not get it.
+      [2, 3].map((request) => ({ request, ok: false, message: 'The app could not write the storage (EISDIR).' }))
     )
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining(`${file}.tmp`))
     expect(await stored()).toEqual({ a: '1' })
   })
 
   it('says why it cannot open a file', async () => {
     await writeFile(file, '{ not json')
-    expect(await openStorage(file)).toEqual({ ok: false, error: 'The file has the wrong format: it is not JSON.' })
-    expect(await openStorage(join(folder.path, 'gone.json'))).toEqual({ ok: false, error: 'The storage file is missing.' })
+    expect(await openStorage(file, { warn })).toEqual({ ok: false, error: 'The file has the wrong format: it is not JSON.' })
+    expect(await openStorage(join(folder.path, 'gone.json'), { warn })).toEqual({ ok: false, error: 'The storage file is missing.' })
   })
 })
 
@@ -122,7 +155,7 @@ describe('an export', () => {
   })
 
   it('leaves no file behind when the app cannot write it', async () => {
-    expect(await writeExport(join(folder.path, 'gone', 'export.json'), entries)).toEqual({ ok: false, error: expect.stringMatching(/^The app could not write the file: ENOENT/) as unknown })
+    expect(await writeExport(join(folder.path, 'gone', 'export.json'), entries)).toEqual({ ok: false, error: 'The app could not write the file (ENOENT).' })
     await mkdir(join(folder.path, 'taken'))
     expect(await writeExport(join(folder.path, 'taken'), entries)).toMatchObject({ ok: false })
     expect((await readdir(folder.path)).sort()).toEqual(['storage.json', 'taken'])
@@ -161,6 +194,13 @@ describe('readExport', () => {
     const entries = new Map([['a', JSON.stringify(Array.from({ length: 50_000 }, () => ['"\\,[{']))]])
     await writeExport(file, entries)
     expect(await readExport(file)).toEqual({ ok: true, value: entries })
+  })
+
+  it('refuses a path that is not a file, also a pipe that nobody writes to', async () => {
+    const pipe = join(folder.path, 'pipe')
+    execFileSync('mkfifo', [pipe])
+
+    for (const path of [pipe, folder.path, '/dev/zero']) expect(await readExport(path), path).toEqual({ ok: false, error: 'The path is not a file.' })
   })
 
   it('says that a file does not exist', async () => {

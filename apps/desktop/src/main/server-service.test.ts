@@ -286,7 +286,7 @@ describe('server_update', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-01T00:00:00Z') })
     const id = await create({ upstream: [listNotes] })
     const before = await read(id)
-    await writeFile(folder(id, 'storage.json'), '{"count":1}')
+    await writeFile(folder(id, 'storage.json'), '{"count":"1"}')
     vi.setSystemTime(new Date('2026-01-02T00:00:00Z'))
 
     expect(await update(id, { code: `ultra.addTool('add', () => 2)` })).toMatchObject({ id, result: 'updated', state: 'needs-approval' })
@@ -295,25 +295,25 @@ describe('server_update', () => {
     expect(after.code).toBe(`ultra.addTool('add', () => 2)`)
     expect(after.version).not.toBe(before.version)
     expect(after.manifest).toEqual({ ...before.manifest, codeHash: after.manifest.codeHash, updatedAt: '2026-01-02T00:00:00.000Z' })
-    expect(await filesOf(id)).toMatchObject({ 'storage.json': '{"count":1}', 'snapshot.json': '{"count":1}' })
+    expect(await filesOf(id)).toMatchObject({ 'storage.json': '{"count":"1"}', 'snapshot.json': '{"count":"1"}' })
   })
 
   it('keeps one snapshot and one code file', async () => {
     const id = await create()
     for (const count of [1, 2]) {
-      await writeFile(folder(id, 'storage.json'), `{"count":${count}}`)
+      await writeFile(folder(id, 'storage.json'), `{"count":"${count}"}`)
       await update(id, { code: `// ${count}` })
     }
 
     const files = await filesOf(id)
     expect(Object.keys(files)).toEqual([expect.stringMatching(/^code-/), 'manifest.json', 'snapshot.json', 'storage.json'])
-    expect(files['snapshot.json']).toBe('{"count":2}')
+    expect(files['snapshot.json']).toBe('{"count":"2"}')
   })
 
   it('changes no file when the content is the same', async () => {
     const tools = [{ ...addTool, inputSchema: { properties: { by: { type: 'number' } }, type: 'object' } }]
     const id = await createApproved({ tools, upstream: [createNote] })
-    await writeFile(folder(id, 'storage.json'), '{"count":1}')
+    await writeFile(folder(id, 'storage.json'), '{"count":"1"}')
     const before = await filesOf(id)
 
     expect(await update(id, { ...definition, tools, upstream: [createNote] })).toMatchObject({ result: 'unchanged', state: 'running' })
@@ -415,6 +415,25 @@ describe('the approval record', () => {
     await update(id, { code: '// new' })
     expect(await service.approve(id, seen)).toEqual({ ok: false, error: { kind: 'changed' } })
     expect((await read(id)).state).toBe('needs-approval')
+  })
+
+  it('takes no answer for a connector whose id is a name of each object, when the screen showed no URL for it', async () => {
+    connectors = [{ id: 'constructor', name: 'Constructor', url: URL_A, state: 'connected' }]
+    const id = await create({ upstream: [{ connector: 'constructor', tool: 'list_notes' }] })
+    const { version } = await read(id)
+    const notSeen = { ok: false, error: { kind: 'url-not-seen', connectors: ['constructor'] } }
+
+    expect(await service.approve(id, { version, upstreamUrls: {} })).toEqual(notSeen)
+    expect(await service.approve(id, { version, upstreamUrls: { constructor: undefined } as unknown as Record<string, string> })).toEqual(notSeen)
+    expect(await service.approve(id, { version, upstreamUrls: { constructor: '' } })).toEqual(notSeen)
+    expect(await readdir(folder(id))).not.toContain('approval.json')
+    // Without the connector, only the approval decides.
+    connectors = []
+    expect((await read(id)).state).toBe('needs-approval')
+
+    connectors = [{ id: 'constructor', name: 'Constructor', url: URL_A, state: 'connected' }]
+    expect(await service.approve(id, { version, upstreamUrls: { constructor: URL_A } })).toMatchObject({ ok: true, value: { state: 'running' } })
+    expect((await read(id)).state).toBe('running')
   })
 
   const resetTool = { ...addTool, name: 'reset' }

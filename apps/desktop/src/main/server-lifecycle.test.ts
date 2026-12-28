@@ -1,9 +1,9 @@
 import type { ConnectorStatus, McpGateway } from '@ultra-desktop/mcp-gateway'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LocalServerEvent } from '../shared/local-servers'
-import { MAX_OPEN_CALLS } from './server-limits'
+import { MAX_ARGUMENTS_LENGTH, MAX_OPEN_ARGUMENTS_LENGTH, MAX_OPEN_CALLS } from './server-limits'
 import { createServerService, type ServerService } from './server-service'
 import { createFakeServerRuntime, type FakeServerRuntime } from './testing/fake-server-runtime'
 import { createOwnedFolder } from './testing/owned-folder'
@@ -15,13 +15,17 @@ const definition = { name: 'Counter', description: 'Counts things.', tools: [too
 
 let folder: Awaited<ReturnType<typeof createOwnedFolder>>
 let connectors: ConnectorStatus[]
+let listFails: boolean
 let connectorsChanged: () => void
 let runtime: FakeServerRuntime
 let events: LocalServerEvent[]
 let service: ServerService
 
 const gateway = {
-  list: async () => connectors,
+  list: async () => {
+    if (listFails) throw new Error('the connector list could not be loaded')
+    return connectors
+  },
   listTools: async () => ({ ok: true, value: [{ name: 'list_notes', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] }),
   onChange: (listener: () => void) => {
     connectorsChanged = listener
@@ -39,6 +43,7 @@ function startApp(): void {
 beforeEach(async () => {
   folder = await createOwnedFolder()
   connectors = [{ id: 'notes', name: 'Notes', url: URL_A, state: 'connected' }]
+  listFails = false
   startApp()
 })
 
@@ -133,7 +138,7 @@ describe('the start of the app', () => {
 })
 
 describe('the state of a server', () => {
-  const broken = { state: 'error', reason: 'Uncaught Error: broken (line 1)' } as const
+  const broken = { state: 'error', cause: 'program', reason: 'Uncaught Error: broken (line 1)' } as const
 
   it('is error with the reason after a failed start, and nothing tries again until the server changes', async () => {
     const id = await create()
@@ -154,7 +159,7 @@ describe('the state of a server', () => {
     const id = await createApproved()
     runtime.startsWith = broken
 
-    expect(await update(id, { code: '// 2' })).toMatchObject({ result: 'updated', ...broken, note: expect.stringContaining('server_update') as unknown })
+    expect(await update(id, { code: '// 2' })).toMatchObject({ result: 'updated', state: 'error', reason: broken.reason, note: expect.stringContaining('Correct it with server_update.') as unknown })
   })
 
   it('is stopped with the reason when the app ended the program, and a call still goes to it', async () => {
@@ -206,6 +211,28 @@ describe('the state of a server', () => {
     connectorsChanged()
     await vi.waitFor(() => expect(runtime.log.at(-1)).toBe(`start ${id}`))
     expect(runtime.log.filter((line) => line.endsWith(other))).toEqual([`start ${other}`])
+  })
+})
+
+describe('a connector list that the app cannot read', () => {
+  it('holds only the servers that use a connector', async () => {
+    const id = await createApproved({ name: 'Alone' })
+    const uses = await createApproved({ name: 'Uses', upstream: [{ connector: 'notes', tool: 'list_notes' }] })
+    const versions = { [id]: (await read(id)).version, [uses]: (await read(uses)).version }
+    startApp()
+    listFails = true
+
+    await service.startAll()
+
+    expect(runtime.log).toEqual([`start ${id}`])
+    expect(await service.callTool(id, { tool: 'add', args: {}, version: versions[id]! })).toEqual({ ok: true, json: '"called"' })
+    expect(await service.callTool(uses, { tool: 'add', args: {}, version: versions[uses]! })).toEqual({
+      ok: false,
+      message: 'The app cannot check this server now, for example because it cannot read the list of connectors. Try again later.'
+    })
+
+    listFails = false
+    expect(await service.callTool(uses, { tool: 'add', args: {}, version: versions[uses]! })).toEqual({ ok: true, json: '"called"' })
   })
 })
 
@@ -264,6 +291,28 @@ describe('callTool', () => {
     release()
     expect((await Promise.all(calls)).filter(({ ok }) => ok)).toHaveLength(MAX_OPEN_CALLS)
     expect(await call(id)).toMatchObject({ ok: true })
+  })
+})
+
+describe('the arguments of the calls that did not end', () => {
+  it('have one limit together for each server', async () => {
+    const id = await createApproved()
+    const other = await createApproved({ name: 'Other' })
+    let release = () => undefined as void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    runtime.duringCall = (program) => (program.id === id ? held : Promise.resolve())
+    const { version } = await read(id)
+    const send = (server: string, length: number, of = version) => service.callTool(server, { tool: 'add', args: { text: 'x'.repeat(length - '{"text":""}'.length) }, version: of })
+
+    const calls = Array.from({ length: MAX_OPEN_ARGUMENTS_LENGTH / MAX_ARGUMENTS_LENGTH }, () => send(id, MAX_ARGUMENTS_LENGTH))
+    const full = { ok: false, message: 'The arguments of the calls that did not end yet are together longer than 2,000,000 characters. Wait for one of them.' }
+    expect(await send(id, 20)).toEqual(full)
+    expect(await send(other, MAX_ARGUMENTS_LENGTH, (await read(other)).version)).toMatchObject({ ok: true })
+
+    release()
+    expect(await Promise.all(calls)).toEqual(calls.map(() => ({ ok: true, json: '"called"' })))
+    // Neither the calls that ended nor the one that the app refused count any more.
+    expect(await Promise.all(calls.map(() => send(id, MAX_ARGUMENTS_LENGTH)))).toEqual(calls.map(() => ({ ok: true, json: '"called"' })))
   })
 })
 
@@ -373,6 +422,22 @@ describe('the data of a server', () => {
     expect(await service.restoreData(id)).toMatchObject({ ok: true, value: { state: 'running' } })
   })
 
+  it('keeps the last good snapshot when the app cannot read the storage, and sends the agent on no wrong way', async () => {
+    const id = await createApproved()
+    await set(id, 'good', '1')
+    await update(id, { code: '// 2' })
+    await writeFile(file(id, 'storage.json'), 'damaged')
+    startApp()
+
+    const updated = await update(id, { code: '// 3' })
+
+    expect(updated).toMatchObject({ result: 'updated', state: 'error', reason: expect.stringContaining('Import or restore its data.') as unknown })
+    expect(updated.note).toContain('No server_update corrects that.')
+    expect(JSON.parse(await readFile(file(id, 'snapshot.json'), 'utf8'))).toEqual({ good: '1' })
+    expect(await service.restoreData(id)).toMatchObject({ ok: true, value: { state: 'running' } })
+    expect(await storageOf(id)).toEqual({ good: '1' })
+  })
+
   it.each(['gone', '..', '../..', 'counter/', ''])('is out of reach for the id %j', async (id) => {
     await createApproved()
     const path = join(folder.path, 'export.json')
@@ -415,5 +480,29 @@ describe('remove', () => {
     expect(await service.remove(id)).toEqual({ ok: true, value: undefined })
     expect(runtime.log.at(-1)).toBe('stop counter')
     expect(await readdir(join(folder.path, 'servers'))).toEqual([])
+  })
+
+  it('also deletes a folder without a manifest, and frees its id', async () => {
+    const other = await createApproved({ name: 'Other' })
+    await mkdir(join(folder.path, 'servers', 'counter', 'rest'), { recursive: true })
+    expect(await create()).toBe('counter-2')
+
+    expect(await service.remove('counter')).toEqual({ ok: true, value: undefined })
+
+    expect((await readdir(join(folder.path, 'servers'))).sort()).toEqual(['counter-2', other])
+    expect(await create()).toBe('counter')
+  })
+
+  it('deletes only the link when a link has the name of a server', async () => {
+    await create({ name: 'Other' })
+    const target = join(folder.path, 'documents')
+    await mkdir(target)
+    await writeFile(join(target, 'letter.txt'), 'keep')
+    await symlink(target, join(folder.path, 'servers', 'counter'))
+
+    expect(await service.remove('counter')).toEqual({ ok: true, value: undefined })
+
+    expect(await readdir(join(folder.path, 'servers'))).toEqual(['other'])
+    expect(await readFile(join(target, 'letter.txt'), 'utf8')).toBe('keep')
   })
 })

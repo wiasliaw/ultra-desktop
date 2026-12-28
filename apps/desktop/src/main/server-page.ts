@@ -1,4 +1,4 @@
-import { argumentProblem } from './server-arguments'
+import { argumentProblem, schemaProblem } from './server-arguments'
 import { count, MAX_ANSWER_LENGTH, MAX_CHANGES_IN_ONE_STEP, MAX_KEY_LENGTH, MAX_VALUE_LENGTH, MAX_WAITING_LENGTH, MAX_WAITING_REQUESTS } from './server-limits'
 import type { StorageAnswer, StorageChange } from './server-storage'
 
@@ -123,6 +123,10 @@ window.startWorker = (kit, toolsJson, storageJson) => {
     })
 
   window.load = async (code) => {
+    for (const { name, inputSchema } of tools) {
+      const problem = schemaProblem(name, inputSchema)
+      if (problem !== undefined) return failure(problem)
+    }
     const answer = await ask(code)
     if (!answer.ok) return failure(answer.message)
     const added = new Set(answer.tools)

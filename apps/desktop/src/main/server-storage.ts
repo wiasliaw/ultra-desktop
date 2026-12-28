@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { isMissingFile, replaceFile, replaceFileWithParts } from './files'
-import { count, MAX_CHANGES_IN_ONE_STEP, MAX_KEY_LENGTH, MAX_STORAGE_KEYS, MAX_VALUE_LENGTH, STORAGE_CAPACITY } from './server-limits'
+import { count, MAX_CHANGES_IN_ONE_STEP, MAX_KEY_LENGTH, MAX_STORAGE_KEYS, MAX_VALUE_LENGTH, MAX_WAITING_LENGTH, STORAGE_CAPACITY } from './server-limits'
 import type { Result } from './server-store'
 
 /**
@@ -18,8 +19,12 @@ const StorageChangeSchema = z.discriminatedUnion('op', [
   z.object({ request, op: z.literal('set'), key: KeySchema, json: z.string().max(MAX_VALUE_LENGTH) }),
   z.object({ request, op: z.literal('delete'), key: KeySchema })
 ])
-/** What the main process takes from a program in one step. All of it shares one write of the file. */
-export const StorageStepSchema = z.array(StorageChangeSchema).min(1).max(MAX_CHANGES_IN_ONE_STEP)
+/** What the main process takes from a program in one step. The page keeps the same limits, but the main process trusts no page. */
+const StorageStepSchema = z
+  .array(StorageChangeSchema)
+  .min(1)
+  .max(MAX_CHANGES_IN_ONE_STEP)
+  .refine((changes) => changes.reduce((sum, change) => sum + change.key.length + (change.op === 'set' ? change.json.length : 0), 0) <= MAX_WAITING_LENGTH)
 
 export type StorageChange = z.infer<typeof StorageChangeSchema>
 export type StorageAnswer = { readonly request: number; readonly ok: true } | { readonly request: number; readonly ok: false; readonly message: string }
@@ -28,8 +33,11 @@ export type StorageAnswer = { readonly request: number; readonly ok: true } | { 
 export interface ServerStorage {
   /** The entries as the text of one JSON object. */
   json(): Promise<string>
-  /** Each change is on the disk before its answer goes out. Two steps must not run at the same time. */
-  change(changes: readonly StorageChange[]): Promise<StorageAnswer[]>
+  /**
+   * Makes the changes of one step from a page. All of them share one write of the file, and each one is on the disk
+   * before its answer goes out. Rejects a step that no page of the app sends. Two steps must not run at the same time.
+   */
+  change(step: unknown): Promise<StorageAnswer[]>
 }
 
 /** One entry as the bytes of its place in the file. Each change writes the whole file, and must not encode all of it again. */
@@ -46,7 +54,7 @@ const [OPEN, COMMA, CLOSE] = ['{', ',', '}\n'].map((text) => Buffer.from(text)) 
 
 const FULL = `The storage is full. It holds at most ${count(MAX_STORAGE_KEYS)} keys and ${count(STORAGE_CAPACITY)} characters of keys and JSON values. Delete something first.`
 
-export async function openStorage(path: string): Promise<Result<ServerStorage, string>> {
+export async function openStorage(path: string, log: Pick<Console, 'warn'>): Promise<Result<ServerStorage, string>> {
   const stored = await readStorage(path)
   if (!stored?.ok) return stored ?? { ok: false, error: 'The storage file is missing.' }
   let entries: ReadonlyMap<string, EncodedEntry> = new Map([...stored.value].map(([key, json]) => [key, encode(key, json)]))
@@ -57,7 +65,8 @@ export async function openStorage(path: string): Promise<Result<ServerStorage, s
     value: {
       json: () => readFile(path, 'utf8'),
 
-      async change(changes) {
+      async change(step) {
+        const changes = StorageStepSchema.parse(step)
         const next = new Map(entries)
         let nextLength = length
         const answers = changes.map((change): StorageAnswer => {
@@ -79,7 +88,9 @@ export async function openStorage(path: string): Promise<Result<ServerStorage, s
           const parts = [...next.values()].flatMap(({ bytes }, index) => (index === 0 ? [bytes] : [COMMA, bytes]))
           await replaceFileWithParts(path, [OPEN, ...parts, CLOSE])
         } catch (error) {
-          const message = `The app could not write the storage: ${messageOf(error)}`
+          log.warn(`could not write the storage ${path}: ${String(error)}`)
+          // The program gets no path, because a path holds the name of the user.
+          const message = `The app could not write the storage (${codeOf(error)}).`
           return changes.map(({ request }) => ({ request, ok: false, message }))
         }
         entries = next
@@ -110,7 +121,7 @@ export async function writeExport(path: string, entries: Entries): Promise<Resul
     return { ok: true, value: undefined }
   } catch (error) {
     await rm(tempPath, { force: true })
-    return { ok: false, error: `The app could not write the file: ${messageOf(error)}` }
+    return { ok: false, error: `The app could not write the file (${codeOf(error)}).` }
   }
 }
 
@@ -126,13 +137,14 @@ export async function readExport(path: string): Promise<Result<Entries, string>>
 const MAX_FILE_BYTES = 6 * STORAGE_CAPACITY + 20 * MAX_STORAGE_KEYS + 1_000
 
 async function readEntries(path: string, check: (file: unknown) => Result<Entries, string>): Promise<Result<Entries, string> | undefined> {
-  let text: string
+  let content: Result<string, string>
   try {
-    if ((await stat(path)).size > MAX_FILE_BYTES) return wrong('it is too large')
-    text = await readFile(path, 'utf8')
+    content = await readRegularFile(path)
   } catch (error) {
-    return isMissingFile(error) ? undefined : { ok: false, error: `The app could not read the file: ${messageOf(error)}` }
+    return isMissingFile(error) ? undefined : { ok: false, error: `The app could not read the file (${codeOf(error)}).` }
   }
+  if (!content.ok) return content
+  const text = content.value
   // Any program can make a file for an import. The parse of a small file with
   // millions of empty lists takes so much memory that the other servers end.
   if (holdsManyValues(text)) return wrong('it holds too many values')
@@ -140,6 +152,26 @@ async function readEntries(path: string, check: (file: unknown) => Result<Entrie
     return check(JSON.parse(text))
   } catch {
     return wrong('it is not JSON')
+  }
+}
+
+/** The size of a pipe or a device says nothing about its content, and the open of a pipe can wait without end. */
+async function readRegularFile(path: string): Promise<Result<string, string>> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  try {
+    const stats = await file.stat()
+    if (!stats.isFile()) return { ok: false, error: 'The path is not a file.' }
+    if (stats.size > MAX_FILE_BYTES) return wrong('it is too large')
+    // Reads no more than this size, also when another program makes the file longer now.
+    const bytes = Buffer.alloc(stats.size)
+    let length = 0
+    for (;;) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length)
+      if (bytesRead === 0) return { ok: true, value: bytes.toString('utf8', 0, length) }
+      length += bytesRead
+    }
+  } finally {
+    await file.close()
   }
 }
 
@@ -182,4 +214,5 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 const wrong = (why: string): Result<never, string> => ({ ok: false, error: `The file has the wrong format: ${why}.` })
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+/** The message of an error from the system holds the path of the file, so it stays out of what others read. */
+export const codeOf = (error: unknown): string => (error instanceof Error && 'code' in error ? String(error.code) : 'unknown error')

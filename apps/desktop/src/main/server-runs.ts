@@ -1,5 +1,4 @@
 import type { LocalServerEvent, LocalServerStatus } from '../shared/local-servers'
-import { count, MAX_ARGUMENTS_LENGTH } from './server-limits'
 import type { RunStatus, ServerRuntime } from './server-runtime'
 import { openStorage } from './server-storage'
 import { dataFiles, isApproved, type ConnectorUrls, type ServerId, type ServerStore, type StoredServer } from './server-store'
@@ -11,9 +10,10 @@ export type CallResult =
    */
   { readonly ok: true; readonly json: string } | { readonly ok: false; readonly message: string }
 
-export interface ToolCall {
+export interface QueuedCall {
   readonly tool: string
-  readonly args: Readonly<Record<string, unknown>>
+  /** JSON. */
+  readonly args: string
   /** The version that the caller checked. The call runs on this version or not at all. */
   readonly version: string
 }
@@ -24,7 +24,7 @@ export interface ServerRuns {
   settle(server: StoredServer): Promise<LocalServerStatus>
   stop(id: ServerId, reason: string, when: 'now' | 'after-the-call'): Promise<void>
   /** Puts a call into the queue of the server and returns at once. The result comes later. */
-  call(server: StoredServer, call: ToolCall): Promise<{ readonly result: Promise<CallResult> }>
+  call(server: StoredServer, call: QueuedCall): Promise<{ readonly result: Promise<CallResult> }>
   /** The stored server of an approved program, also when that program stopped or did not start. */
   serverOf(id: string): StoredServer | undefined
   announceRemoval(id: ServerId): void
@@ -42,8 +42,9 @@ export function createServerRuns(options: {
   readonly runtime: ServerRuntime
   readonly connectorUrls: () => Promise<ConnectorUrls>
   readonly emit: (event: LocalServerEvent) => void
+  readonly log: Pick<Console, 'warn'>
 }): ServerRuns {
-  const { store, runtime, connectorUrls, emit } = options
+  const { store, runtime, connectorUrls, emit, log } = options
   const runs = new Map<string, Run>()
   const announced = new Map<string, string>()
 
@@ -63,9 +64,9 @@ export function createServerRuns(options: {
       run.status = status
       if (runs.get(id) === run) announce(server, status)
     }
-    const storage = await openStorage(dataFiles(store, id).storage)
+    const storage = await openStorage(dataFiles(store, id).storage, log)
     if (storage.ok) await runtime.start({ id, code: server.code, tools, storage: storage.value, onStatus })
-    else onStatus({ state: 'error', reason: `The app cannot read the data of the server. ${storage.error} Import or restore its data.` })
+    else onStatus({ state: 'error', cause: 'data', reason: `The app cannot read the data of the server. ${storage.error} Import or restore its data.` })
     return run.status
   }
 
@@ -75,9 +76,10 @@ export function createServerRuns(options: {
   }
 
   async function settle(server: StoredServer): Promise<LocalServerStatus> {
-    const { id } = server.manifest
+    const { id, upstream } = server.manifest
     const run = runs.get(id)
-    if (!isApproved(server, await connectorUrls())) {
+    // A list of connectors that cannot be read holds only the servers that use one.
+    if (!isApproved(server, upstream.length === 0 ? new Map() : await connectorUrls())) {
       if (run) await stop(id, 'The server needs a new approval.', 'after-the-call')
       const status = { state: 'needs-approval' } as const
       announce(server, status)
@@ -104,9 +106,7 @@ export function createServerRuns(options: {
       const { tools } = server.manifest
       if (!tools.some(({ name }) => name === tool)) return refuse(`This server has no tool ${tool}. Its tools: ${tools.map(({ name }) => name).join(', ')}.`)
       if (status.state === 'error') return refuse(`The server did not start. ${status.reason}`)
-      const json = JSON.stringify(args)
-      if (json.length > MAX_ARGUMENTS_LENGTH) return refuse(`The arguments are longer than ${count(MAX_ARGUMENTS_LENGTH)} characters.`)
-      return { result: runtime.call(server.manifest.id, tool, json) }
+      return { result: runtime.call(server.manifest.id, tool, args) }
     },
 
     serverOf: (id) => runs.get(id)?.server,

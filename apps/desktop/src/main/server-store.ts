@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { ToolRefSchema, toolKey } from './artifact-store'
@@ -7,6 +7,7 @@ import { ConnectorIdSchema } from './connector-list-store'
 import { directChild, isMissingFile, readTextFile, replaceFile } from './files'
 import { jsonSchemaProblem } from './json-schema'
 import { MAX_CODE_BYTES } from './server-code'
+import { readStorage } from './server-storage'
 
 /** The agent gets the tools of all local servers on one MCP server with this name. */
 export const LOCAL_SERVER_NAME = 'local'
@@ -253,7 +254,9 @@ export async function updateServer(
   const approval = kept && { ...kept, version }
   const dir = folderOf(store, manifest.id)
 
-  await replaceFile(join(dir, SNAPSHOT_FILE), await readFile(join(dir, STORAGE_FILE)))
+  // A storage file that the app cannot read is no way back, so the last good snapshot stays.
+  const { storage, snapshot } = dataFiles(store, manifest.id)
+  if ((await readStorage(storage))?.ok) await replaceFile(snapshot, await readFile(storage))
   await replaceFile(join(dir, codeFile(manifest)), code)
   if (!approval) await rm(join(dir, APPROVAL_FILE), { force: true })
   await replaceFile(join(dir, MANIFEST_FILE), toJson(manifest))
@@ -264,11 +267,13 @@ export async function updateServer(
   return { manifest, code, version, approval }
 }
 
-/** Deletes the code, the approval, the storage and the snapshot. The program must not run. */
+/** Deletes the folder of a server with everything in it, also when it holds no manifest. The program must not run. */
 export async function deleteServer(store: ServerStore, id: ServerId): Promise<void> {
   const dir = folderOf(store, id)
-  // The manifest goes last. When the app dies before that, the server is damaged, and the user can remove it again.
-  for (const name of await readdir(dir)) if (name !== MANIFEST_FILE) await rm(join(dir, name), { recursive: true, force: true })
+  // The manifest goes last, so a server that is half gone still has its name for the user, who can remove it again.
+  // A link is not a folder here: only the link goes away, and not what it leads to.
+  const names = (await lstat(dir)).isDirectory() ? await readdir(dir) : []
+  for (const name of names) if (name !== MANIFEST_FILE) await rm(join(dir, name), { recursive: true, force: true })
   await rm(dir, { recursive: true, force: true })
 }
 

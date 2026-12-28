@@ -6,8 +6,8 @@ import { SERVER_CSP, SERVER_PAGE_URL, SERVER_SCHEME } from './server-document'
 import { TIME_LIMIT_SECONDS } from './server-limits'
 import type { Answer, ToolCall } from './server-page'
 import pageJs from './server-page?script'
-import { StorageStepSchema, type ServerStorage, type StorageAnswer } from './server-storage'
-import { createPace } from './storage-pace'
+import type { ServerStorage, StorageAnswer } from './server-storage'
+import { createPace, type StoragePace } from './storage-pace'
 import { createServerWatchdog, type ServerWatchdog, type Watch } from './server-watchdog'
 import workerKitJs from './server-worker.js?raw'
 
@@ -60,6 +60,7 @@ interface Server {
   page?: Page
   /** Settles when the last start or call so far is over. */
   turn: Promise<unknown>
+  readonly pace: StoragePace
   /** Settles when the last page so far changes the storage no more. */
   storageWork: Promise<void>
   /** Why this server never runs again: its start failed, or somebody stopped it. */
@@ -83,6 +84,7 @@ export function createServerRuntime(): ServerRuntime {
       if (server.over !== undefined) return { ok: false, message: server.over }
       const page = (server.page ??= openPage(server, watchdog))
       const timer = setTimeout(() => page.end(`The server did not answer within ${TIME_LIMIT_SECONDS} seconds.`, 'limit'), TIME_LIMIT_SECONDS * 1000)
+      server.pace.setInCall(true)
       try {
         await page.loaded
         return request ? await page.call(request) : { ok: true, json: 'null' }
@@ -92,6 +94,7 @@ export function createServerRuntime(): ServerRuntime {
         return { ok: false, message: await page.ended }
       } finally {
         clearTimeout(timer)
+        server.pace.setInCall(false)
       }
     })
     server.turn = turn
@@ -102,7 +105,7 @@ export function createServerRuntime(): ServerRuntime {
     async start(program) {
       if (closed) return program.onStatus({ state: 'stopped', reason: APP_QUITS })
       if (servers.has(program.id)) throw new Error(`The server ${program.id} did not stop yet.`)
-      const server: Server = { program, ...openServerSession(program.id), turn: Promise.resolve(), storageWork: Promise.resolve() }
+      const server: Server = { program, ...openServerSession(program.id), turn: Promise.resolve(), pace: createPace(), storageWork: Promise.resolve() }
       servers.set(program.id, server)
       await takeTurn(server)
     },
@@ -153,7 +156,8 @@ function openServerSession(id: string): Pick<Server, 'session' | 'sessionLocked'
 // A view without a window does not work here: its process runs at background
 // priority.
 function openPage(server: Server, watchdog: ServerWatchdog): Page {
-  const { code, tools, storage, onStatus } = server.program
+  const { program, pace } = server
+  const { code, tools, storage, onStatus } = program
   const window = new BrowserWindow({ show: false, webPreferences: { session: server.session, backgroundThrottling: false } })
   const { webContents } = window
   lockDownWebContents(webContents, undefined)
@@ -179,7 +183,7 @@ function openPage(server: Server, watchdog: ServerWatchdog): Page {
     // Each other start that fails would fail again.
     const failedStart = !runs && !overloaded
     if (failedStart) server.over = reason
-    onStatus({ state: failedStart ? 'error' : 'stopped', reason })
+    onStatus(failedStart ? { state: 'error', cause: 'program', reason } : { state: 'stopped', reason })
   }
   webContents.once('render-process-gone', () => end(CRASHED, 'limit'))
 
@@ -191,15 +195,15 @@ function openPage(server: Server, watchdog: ServerWatchdog): Page {
   // The program changes its storage at any time, also between two calls. The
   // main process takes one step, works on it, and only then asks for the next
   // one, so a program cannot send faster than the main process works. The
-  // storage belongs to this window: no request names a server.
+  // question for the next step carries the answers to the last one, so the page
+  // knows at once what is on the disk. The storage belongs to this window: no
+  // request names a server.
   const serveStorage = async () => {
-    const pace = createPace()
     let answers: StorageAnswer[] = []
     for (;;) {
-      const step = StorageStepSchema.parse(await inPage(`nextStorageStep(${JSON.stringify(answers)})`))
-      const began = performance.now()
-      answers = await storage.change(step)
-      await untilEnd(pace(performance.now() - began))
+      const step = await inPage(`nextStorageStep(${JSON.stringify(answers)})`)
+      await untilEnd(pace.untilCredit())
+      answers = await pace.spend(() => storage.change(step))
     }
   }
 
