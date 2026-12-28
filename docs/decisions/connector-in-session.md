@@ -62,7 +62,7 @@ In the gateway:
    - The call must run on the version that was checked. The present check compares only the URL of the connector (`agent-endpoint.ts:147` to `:148`), and a local server has no URL.
    - The derived mark depends on the read-only marks of the upstream tools. Do not store it with the version. Derive it from the present list of the upstream connector.
    - The gateway listing must carry the derived mark, so that artifacts use it too. Today `artifact-service.ts` (lines 126 and 187 to 193) trusts the mark that a connector gives its tools.
-   - When the running version does not have the tool, or the server is stopped, refuse the call before any approval card.
+   - When the running version does not have the tool, or the server needs an approval or failed its start, refuse the call before any approval card. A server that the app ended at a limit has the state "stopped", and the next call starts it again: see [`server-service.md`](server-service.md). This sentence said "or the server is stopped" before that document defined the states.
 6. Items 4 and 5 each need a test that fails when the protection breaks. For item 5: an approved update adds an upstream write tool, Claude Code still has the old list, and the call must show an approval card.
 7. Pass on only the known fields of a tool, and never its `_meta`. The field `anthropic/requiresUserInteraction` makes Claude Code [ask before each call](https://code.claude.com/docs/en/mcp#require-approval-for-a-specific-tool), and the app refuses such a question.
 
