@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ToolCall } from '../src/main/server-runs'
+import type { ToolCall } from '../src/main/server-service'
 import type { LocalServerEvent } from '../src/shared/local-servers'
 
 type Entry = typeof import('../src/main/index')

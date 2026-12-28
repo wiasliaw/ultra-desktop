@@ -1,5 +1,5 @@
 import type { ElectronApplication } from '@playwright/test'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, readyClaude, test } from './fixtures'
 import { agentTool, approve, COUNTER_SERVER, createServer, eventsIn, inService, processRuns, serversOf, serverWindows, toolsIn } from './server-helpers'
@@ -67,6 +67,45 @@ test('an approved server starts with the app and has the data that it stored bef
   expect(await serversOf(app).call(id, 'read', { key: 'note 1' })).toEqual({ ok: true, value: { value: note } })
 })
 
+test('a second app on the same user data folder ends, shows the window of the first one, and changes no data', async ({ electronApp, window, launcher, userDataDir }) => {
+  await expect(window.getByRole('main')).toBeVisible()
+  const servers = serversOf(electronApp)
+  await servers.start('notes', NOTES_SERVER)
+  expect(await servers.call('notes', 'write', { key: 'before', value: 1 })).toEqual({ ok: true, value: null })
+  const minimized = () => electronApp.evaluate(({ BrowserWindow, session }) => BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.session === session.defaultSession)!.isMinimized())
+  await electronApp.evaluate(({ BrowserWindow, session }) => BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.session === session.defaultSession)!.minimize())
+  await expect.poll(minimized).toBe(true)
+
+  const second = launcher.run()
+  const written: string[] = []
+  for (let i = 0; i < 20; i++) {
+    const { ok } = await servers.call('notes', 'write', { key: `during ${i}`, value: i })
+    if (ok) written.push(`during ${i}`)
+  }
+
+  expect(await second).toEqual({ exitCode: 0, output: expect.stringContaining('Ultra Desktop already runs with this user data folder.') })
+  await expect.poll(minimized).toBe(false)
+  expect(await servers.call('notes', 'write', { key: 'after', value: 1 })).toEqual({ ok: true, value: null })
+  expect(written).toHaveLength(20)
+  const stored = JSON.parse(await readFile(join(userDataDir, 'servers', 'notes', 'storage.json'), 'utf8')) as object
+  expect(Object.keys(stored).sort()).toEqual(['before', ...written, 'after'].sort())
+  expect(await serverWindows(electronApp)).toHaveLength(1)
+})
+
+test('an app that died on a computer with another name does not hold the user data folder', async ({ launcher, userDataDir }) => {
+  // The form of the lock of Chromium: the name of the computer and a process that does not run.
+  await symlink('another-computer.invalid-999999', join(userDataDir, 'SingletonLock'))
+  const app = await launcher.launch()
+  await expect((await app.firstWindow()).getByRole('main')).toBeVisible()
+})
+
+test('the app starts when it cannot read the folder of the servers, and says why no server runs', async ({ launcher, userDataDir }) => {
+  await writeFile(join(userDataDir, 'servers'), 'not a folder')
+  const app = await launcher.launch()
+  await expect((await app.firstWindow()).getByRole('main')).toBeVisible()
+  await expect.poll(() => launcher.output.join('')).toContain('the local servers did not start: Error: ENOTDIR')
+})
+
 test('a program whose tools differ from its manifest does not run, and the reason names the tool', async ({ electronApp, window }) => {
   await expect(window.getByRole('main')).toBeVisible()
   const code = `ultra.addTool('add', () => 1)\nultra.addTool('reset', () => 2)`
@@ -81,6 +120,24 @@ test('a program whose tools differ from its manifest does not run, and the reaso
   const late = `ultra.addTool('add', () => 1)\nsetTimeout(() => ultra.addTool('reset', () => 2))`
   expect(await approve(electronApp, await createServer(electronApp, 'late', late, [add!, reset!]))).toMatchObject({ state: 'error', reason: expect.stringContaining('the tool reset') })
   expect(await serverWindows(electronApp)).toEqual([])
+})
+
+test('a schema that the app cannot use fails the start before a line of the program runs, and the reason names the tool', async ({ electronApp, window, userDataDir }) => {
+  await expect(window.getByRole('main')).toBeVisible()
+  const code = `void ultra.storage.set('ran', true)\nultra.addTool('match', () => 'matched')\nultra.addTool('other', () => 'other')`
+  const [match, other] = toolsIn(code)
+  const cases = [
+    { name: 'pattern', text: { type: 'string', pattern: '\\@' }, reason: 'Invalid regular expression: /\\@/u' },
+    { name: 'reference', text: { $ref: '#/nowhere' }, reason: 'The $ref "#/nowhere" leads nowhere.' }
+  ]
+  for (const { name, text, reason } of cases) {
+    const id = await createServer(electronApp, name, code, [other!, { ...match!, inputSchema: { type: 'object', properties: { text } } }])
+    const server = await approve(electronApp, id)
+    expect(server, name).toMatchObject({ state: 'error', reason: expect.stringContaining('The app cannot use the input schema of the tool match.') })
+    expect('reason' in server && server.reason, name).toContain(reason)
+    expect(await serversOf(electronApp).call(id, 'other'), name).toMatchObject({ ok: false, message: expect.stringContaining('The server did not start.') })
+    expect(JSON.parse(await readFile(join(userDataDir, 'servers', id, 'storage.json'), 'utf8')), name).toEqual({})
+  }
 })
 
 test('a call that does not fit the manifest never reaches the program', async ({ electronApp, window }) => {
@@ -164,6 +221,30 @@ test('a program stores JSON values by key, and a set that fails says why', async
   })
 })
 
+test('a call that awaits hundreds of changes succeeds each time', async ({ electronApp, window }) => {
+  test.setTimeout(90_000)
+  await expect(window.getByRole('main')).toBeVisible()
+  const servers = serversOf(electronApp)
+  await servers.start(
+    'notes',
+    `let calls = 0
+    ultra.addTool('write', async ({ count }) => {
+      for (let i = 0; i < count; i++) await ultra.storage.set('note ' + (i % 500), { title: 'note ' + i })
+      return ++calls
+    })`
+  )
+  const times: number[] = []
+  for (let call = 1; call <= 8; call++) {
+    const began = Date.now()
+    // The program counts in memory, so the count also shows that it never started again.
+    expect(await servers.call('notes', 'write', { count: 600 })).toEqual({ ok: true, value: call })
+    times.push(Date.now() - began)
+  }
+  console.log(JSON.stringify({ callsWith600AwaitedChangesMs: times }))
+  // Together more than the 10 seconds of work that a server has between its calls.
+  expect(times.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(12_000)
+})
+
 test('a server cannot read or write the storage of another server', async ({ electronApp, window, userDataDir }) => {
   await expect(window.getByRole('main')).toBeVisible()
   const servers = serversOf(electronApp)
@@ -203,7 +284,7 @@ test('the app window hears each change of a state, and only the four states and 
     { id, version, state: 'running' },
     { id, version, state: 'stopped', reason: 'The server stopped.' },
     { id, version, state: 'running' },
-    { id, version: expect.not.stringMatching(version), state: 'error', reason: expect.stringMatching(/^Uncaught ReferenceError: nothing is not defined/) },
+    { id, version: expect.not.stringMatching(version), state: 'error', cause: 'program', reason: expect.stringMatching(/^Uncaught ReferenceError: nothing is not defined/) },
     { id, state: 'removed' }
   ])
 })

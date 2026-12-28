@@ -1,6 +1,8 @@
 import type { ElectronApplication } from '@playwright/test'
+import { readFile, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect, readyClaude, test } from './fixtures'
-import { approve, COUNTER_SERVER, createServer, eventsIn, inServerPage, inService, limitAppMemory, processRuns, serversOf, serverWindows, storeCode, toolsIn } from './server-helpers'
+import { agentTool, approve, COUNTER_SERVER, createServer, eventsIn, inServerPage, inService, limitAppMemory, processRuns, serversOf, serverWindows, storeCode, toolsIn } from './server-helpers'
 
 // A program that sends messages to the main process in a loop fills the queue
 // there faster than the main process works through it. The time limit of a call
@@ -149,6 +151,138 @@ for (const [name, body] of Object.entries(STORAGE_LOOPS)) {
   })
 }
 
+test('a loop of changes between two calls gets slow, and a call after it is as fast as before', async ({ electronApp, window }) => {
+  test.setTimeout(60_000)
+  const servers = serversOf(electronApp)
+  await expect(window.getByRole('main')).toBeVisible()
+  await servers.start(
+    'looper',
+    `${PREPARE_STORAGE}
+    let i = 0
+    let stop = false
+    ultra.addTool('prepare', () => ready)
+    ultra.addTool('loop', () => { void (async () => { while (!stop) { await ultra.storage.set('large ' + (i % 4), large); i++ } })() })
+    ultra.addTool('stop', () => { stop = true })
+    ultra.addTool('write', async () => { for (let k = 0; k < 50; k++) await ultra.storage.set('small', k); return i })`
+  )
+  expect(await servers.call('looper', 'prepare')).toEqual({ ok: true, value: null })
+  const write = async () => {
+    const began = performance.now()
+    const result = await servers.call('looper', 'write')
+    return { result, ms: Math.round(performance.now() - began) }
+  }
+  const before = await write()
+
+  /** The writes of the file, seen from outside: a call would let the loop go on. */
+  const writesIn = async (ms: number) => {
+    const file = join(await electronApp.evaluate(({ app }) => app.getPath('userData')), 'servers', 'looper', 'storage.json')
+    const seen = new Set<number>()
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      seen.add((await stat(file)).ino)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    return seen.size - 1
+  }
+  await servers.call('looper', 'loop')
+  const fast = await writesIn(2_000)
+  await window.waitForTimeout(12_000)
+  const slow = await writesIn(4_000)
+  const during = await write()
+  await servers.call('looper', 'stop')
+  const after = await write()
+  console.log(JSON.stringify({ writesIn2SecondsAtFirst: fast, writesIn4SecondsAfter14: slow, callBeforeMs: before.ms, callDuringTheLoopMs: during.ms, callAfterMs: after.ms }))
+
+  expect(slow).toBeLessThan(10)
+  expect(fast).toBeGreaterThan(2 * slow)
+  expect(during.result).toMatchObject({ ok: true })
+  expect(after.result).toMatchObject({ ok: true })
+  // The disk itself gets slower after gigabytes of writes. With the pace of the loop, this call takes more than a minute.
+  expect(after.ms).toBeLessThan(4 * before.ms + 500)
+})
+
+test('an update, an import and a restore during a flood of changes leave exactly the data that they should', async ({ electronApp, window, userDataDir }) => {
+  test.setTimeout(60_000)
+  const servers = serversOf(electronApp)
+  await expect(window.getByRole('main')).toBeVisible()
+  const code = `
+    const large = 'x'.repeat(900_000)
+    let i = 0
+    const send = () => {
+      for (let k = 0; k < 20; k++) ultra.storage.set('small ' + k, i++).catch(() => {})
+      ultra.storage.set('large ' + (i % 4), large + i).catch(() => {})
+    }
+    ultra.addTool('flood', () => { setInterval(send, 1) })`
+  await servers.start('flooder', code)
+  const file = (name: string) => join(userDataDir, 'servers', 'flooder', name)
+  const read = async (name: string) => new Map(Object.entries(JSON.parse(await readFile(name, 'utf8')) as Record<string, string>))
+  const same = async (name: string, expected: Map<string, string>) => {
+    // Not one large comparison: its message would hold megabytes.
+    const present = await read(name)
+    return present.size === expected.size && [...expected].every(([key, json]) => present.get(key) === json)
+  }
+  const exported = join(userDataDir, 'export.json')
+  await writeFile(exported, JSON.stringify({ format: 'ultra-desktop-local-server-storage-1', entries: { only: '1' } }))
+
+  // The new program changes nothing until the next call of "flood".
+  const flood = async () => {
+    expect(await servers.call('flooder', 'flood')).toEqual({ ok: true, value: null })
+    await window.waitForTimeout(400)
+  }
+  for (let round = 0; round < 4; round++) {
+    await flood()
+    expect((await agentTool(electronApp, 'server_update', { id: 'flooder', code: `${code}\n// ${round}` })).text).toContain('"state":"running"')
+    const snapshot = await read(file('snapshot.json'))
+    expect(snapshot.size).toBeGreaterThan(20)
+    expect(await same(file('storage.json'), snapshot), `after update ${round}`).toBe(true)
+    await window.waitForTimeout(300)
+    expect(await same(file('storage.json'), snapshot), `later after update ${round}`).toBe(true)
+
+    await flood()
+    expect(await inService(electronApp, 'importData', 'flooder', exported)).toMatchObject({ ok: true, value: { state: 'running' } })
+    await window.waitForTimeout(300)
+    expect(await same(file('storage.json'), new Map([['only', '1']])), `after import ${round}`).toBe(true)
+
+    await flood()
+    expect(await inService(electronApp, 'restoreData', 'flooder')).toMatchObject({ ok: true, value: { state: 'running' } })
+    await window.waitForTimeout(300)
+    expect(await same(file('storage.json'), snapshot), `after restore ${round}`).toBe(true)
+  }
+})
+
+test('the largest arguments that can wait for 11 servers do not end a server', async ({ electronApp, window }) => {
+  test.setTimeout(60_000)
+  const servers = serversOf(electronApp)
+  await expect(window.getByRole('main')).toBeVisible()
+  const ids = Array.from({ length: 11 }, (_, i) => `server-${i}`)
+  for (const id of ids) {
+    await servers.start(id, `let calls = 0\nultra.addTool('wait', async ({ ms }) => { calls++; await new Promise((resolve) => setTimeout(resolve, ms)); return calls })`)
+    await servers.call(id, 'wait', { ms: 0 })
+  }
+  const before = await mainProcessMb(electronApp)
+
+  // The texts are made in the main process, as a caller has them that read each one from a message.
+  const answers = await electronApp.evaluate(async ({ app }, ids) => {
+    const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
+    const { localServers } = load('./out/main/index.js') as typeof import('../src/main/index')
+    const calls = ids.map(async (id) => {
+      const server = await localServers.read(id)
+      if (!server.ok) throw new Error(server.error.kind)
+      const { version } = server.value
+      const send = (length: number) => localServers.callTool(id, { tool: 'wait', args: { ms: 2_500, text: '字'.repeat(length) }, version })
+      return Promise.all([send(999_900), send(999_900), send(1_000)])
+    })
+    return (await Promise.all(calls)).flat().map((result) => (result.ok ? result.json : result.message))
+  }, ids)
+  const highest = await highestMainProcessMb(electronApp)
+  console.log(JSON.stringify({ beforeMb: Math.round(before), highestMb: Math.round(highest) }))
+
+  const full = 'The arguments of the calls that did not end yet are together longer than 2,000,000 characters. Wait for one of them.'
+  // The program counted in memory, so no server ended.
+  expect(answers).toEqual(ids.flatMap(() => ['2', '3', full]))
+  expect(highest - before).toBeLessThan(180)
+})
+
 test('the page refuses storage requests that are too many or too large, and they never reach the main process', async ({ electronApp, window }) => {
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
@@ -182,14 +316,14 @@ test('the page refuses storage requests that are too many or too large, and they
   type Outcome = { ok: true; value: { stored: number; refused: number; messages: string[] } }
   const tooMany = 'Too many storage requests wait. The limit is 10,000 requests and 5,000,000 characters. Await some of them first.'
   const many = (await servers.call('sender', 'many')) as Outcome
-  expect(many.value.messages).toEqual([tooMany])
+  expect(many).toMatchObject({ ok: true, value: { messages: [tooMany] } })
   const manySteps = await takeSteps()
   expect(manySteps.reduce((sum, { changes }) => sum + changes, 0)).toBe(many.value.stored)
   expect(Math.max(...manySteps.map(({ changes }) => changes))).toBeLessThanOrEqual(1_000)
 
   // 50 values of 900,000 characters are far more than the limit for all requests that wait.
   const long = (await servers.call('sender', 'long')) as Outcome
-  expect(long.value.messages).toEqual([tooMany])
+  expect(long).toMatchObject({ ok: true, value: { messages: [tooMany] } })
   const longSteps = await takeSteps()
   expect(longSteps.reduce((sum, { changes }) => sum + changes, 0)).toBe(long.value.stored)
   expect(Math.max(...longSteps.map(({ length }) => length))).toBeLessThan(5_100_000)
