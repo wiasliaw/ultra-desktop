@@ -2,7 +2,7 @@
 // docs/decisions/server-runtime.md says how to run it. Prints one line of JSON.
 const { app, BrowserWindow, session } = require('electron')
 const { spawnSync } = require('node:child_process')
-const { createRequire } = require('node:module')
+const servers = require('../../../apps/desktop/e2e/harness/local-servers.cjs')
 
 const SERVERS = 10
 const PROGRAM = `ultra.addTool('echo', (args) => args)`
@@ -48,12 +48,10 @@ async function run() {
   const [window] = BrowserWindow.getAllWindows()
   if (window.webContents.isLoading()) await new Promise((resolve) => window.webContents.once('did-stop-loading', resolve))
   await pause(3_000)
-  const { servers } = createRequire(`${app.getAppPath()}/`)('./out/main/index.js')
 
   // The first server also starts the thread of the watchdog, once for the app.
   const memoryWithoutServer = appFootprint()
-  const first = await servers.start('first', PROGRAM)
-  if (!first.ok) throw new Error(first.message)
+  await servers.approve(await servers.create('first', PROGRAM))
   await pause(3_000)
   const memoryBefore = appFootprint()
   const startMs = []
@@ -62,8 +60,9 @@ async function run() {
   const empty = []
   for (let index = 0; index < SERVERS; index++) {
     const known = new Set(BrowserWindow.getAllWindows())
-    const start = await timed(() => servers.start(`measured-${index}`, PROGRAM))
-    if (!start.result.ok) throw new Error(start.result.message)
+    await servers.create(`measured-${index}`, PROGRAM)
+    // The time includes the write of the approval.
+    const start = await timed(() => servers.approve(`measured-${index}`))
     startMs.push(start.ms)
     serverPids.push(BrowserWindow.getAllWindows().find((candidate) => !known.has(candidate)).webContents.getOSProcessId())
     const echo = await timed(() => servers.call(`measured-${index}`, 'echo', { index }))

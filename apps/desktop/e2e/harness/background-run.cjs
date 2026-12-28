@@ -2,7 +2,7 @@
 // starts an app with the switches that turn background throttling off.
 const { app, BrowserWindow } = require('electron')
 const { execFileSync } = require('node:child_process')
-const { createRequire } = require('node:module')
+const servers = require('./local-servers.cjs')
 
 const TEN_TIMERS = `async () => {
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 10))
@@ -19,7 +19,6 @@ async function run() {
   while (BrowserWindow.getAllWindows().length === 0) await pause(20)
   const [window] = BrowserWindow.getAllWindows()
   if (window.webContents.isLoading()) await new Promise((resolve) => window.webContents.once('did-stop-loading', resolve))
-  const { servers } = createRequire(`${app.getAppPath()}/`)('./out/main/index.js')
 
   const timed = async (id, tool, args) => {
     const began = performance.now()
@@ -36,11 +35,11 @@ async function run() {
   }
   const state = () => ({ minimized: window.isMinimized(), focused: window.isFocused() })
 
-  await servers.start('plain', PROGRAM)
+  await servers.approve(await servers.create('plain', PROGRAM))
   // Chromium counts the page of a window that was never shown as visible. A
   // window that was shown once and is hidden again has a page that counts as
   // hidden. Only such a page, and a Worker in it, depends on the throttling setting.
-  await servers.start('hidden-again', PROGRAM)
+  await servers.approve(await servers.create('hidden-again', PROGRAM))
   const [hiddenAgain] = BrowserWindow.getAllWindows().filter((candidate) => candidate !== window).sort((a, b) => b.id - a.id)
   // The controls are a page of the same kind that keeps the default setting, and a Worker in it.
   const control = new BrowserWindow({ show: false })
