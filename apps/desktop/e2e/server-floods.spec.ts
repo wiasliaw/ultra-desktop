@@ -286,6 +286,7 @@ test('servers that fail or hang at the start of the app do not hold the app wind
   expect(await inService(app, 'read', 'broken')).toMatchObject({ ok: true, value: { state: 'error', reason: 'Uncaught Error: No luck. (line 1)' } })
   expect(await inService(app, 'read', hanging)).toMatchObject({ ok: true, value: { state: 'error', reason: 'The server did not answer within 10 seconds.' } })
   expect(await serversOf(app).call('good', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 2 } })
+  console.log(JSON.stringify({ secondStartHighestMainProcessMb: Math.round(await highestMainProcessMb(app)) }))
 })
 
 test('an argument that holds the check of the schema ends only its server', async ({ electronApp, window }) => {
