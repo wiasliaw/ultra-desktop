@@ -342,6 +342,8 @@ export function createServerService(options: {
 
     async callTool(id, call) {
       const { args } = call
+      // The type does not hold a caller behind IPC, and the limits below count the length of a text.
+      if (typeof args !== 'string') return { ok: false, message: 'The arguments are not a JSON text.' }
       if (args.length > MAX_ARGUMENTS_LENGTH) return { ok: false, message: `The arguments are longer than ${count(MAX_ARGUMENTS_LENGTH)} characters.` }
       const open = openCalls.get(id) ?? { calls: 0, length: 0 }
       if (open.calls >= MAX_OPEN_CALLS) return { ok: false, message: `${MAX_OPEN_CALLS} calls of this server did not end yet. Wait for one of them.` }

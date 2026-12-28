@@ -314,6 +314,28 @@ describe('the arguments of the calls that did not end', () => {
     // Neither the calls that ended nor the one that the app refused count any more.
     expect(await Promise.all(calls.map(() => send(id, MAX_ARGUMENTS_LENGTH)))).toEqual(calls.map(() => ({ ok: true, json: '"called"' })))
   })
+
+  // A caller behind IPC is not held by the type. A value without a length would turn the count into no number.
+  it('are a text, and a value of another kind neither reaches the program nor switches the limit off', async () => {
+    const id = await createApproved()
+    let release = () => undefined as void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    runtime.duringCall = () => held
+    const { version } = await read(id)
+    const send = (args: unknown) => service.callTool(id, { tool: 'add', args: args as string, version })
+    const notText = { ok: false, message: 'The arguments are not a JSON text.' }
+
+    const first = send('{}')
+    expect(await send({ text: 'x' })).toEqual(notText)
+    expect(await send(undefined)).toEqual(notText)
+    const large = JSON.stringify({ text: 'x'.repeat(MAX_ARGUMENTS_LENGTH - '{"text":""}'.length) })
+    const results = Array.from({ length: MAX_OPEN_ARGUMENTS_LENGTH / MAX_ARGUMENTS_LENGTH + 1 }, () => send(large))
+    release()
+
+    expect((await Promise.all(results)).filter((result) => !result.ok)).toHaveLength(1)
+    expect(await first).toEqual({ ok: true, json: '"called"' })
+    expect(runtime.log.filter((line) => line.startsWith(`call ${id} `))).toHaveLength(1 + MAX_OPEN_ARGUMENTS_LENGTH / MAX_ARGUMENTS_LENGTH)
+  })
 })
 
 describe('server_update', () => {
