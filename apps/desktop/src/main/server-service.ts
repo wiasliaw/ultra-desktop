@@ -4,7 +4,7 @@ import type { ToolRef } from './artifact-store'
 import { HOST_SERVER_NAME } from './chat-service'
 import { codeProblem } from './server-code'
 import { count, MAX_ARGUMENTS_LENGTH, MAX_OPEN_ARGUMENTS_LENGTH, MAX_OPEN_CALLS } from './server-limits'
-import { createServerRuns, type CallResult } from './server-runs'
+import { createServerRuns, type CallResult, type ToolCall } from './server-runs'
 import type { ServerRuntime } from './server-runtime'
 import { codeOf, readExport, readStorage, writeExport, writeStorage, type Entries } from './server-storage'
 import {
@@ -49,13 +49,6 @@ export interface SeenServer {
   readonly version: string
   /** The URL of each connector in `upstream`, by connector id. */
   readonly upstreamUrls: Readonly<Record<string, string>>
-}
-
-export interface ToolCall {
-  readonly tool: string
-  readonly args: Readonly<Record<string, unknown>>
-  /** The version that the caller checked. The call runs on this version or not at all. */
-  readonly version: string
 }
 
 export type ApproveServerError =
@@ -347,8 +340,8 @@ export function createServerService(options: {
         return read(id)
       }),
 
-    async callTool(id, { tool, args: givenArgs, version }) {
-      const args = JSON.stringify(givenArgs)
+    async callTool(id, call) {
+      const { args } = call
       if (args.length > MAX_ARGUMENTS_LENGTH) return { ok: false, message: `The arguments are longer than ${count(MAX_ARGUMENTS_LENGTH)} characters.` }
       const open = openCalls.get(id) ?? { calls: 0, length: 0 }
       if (open.calls >= MAX_OPEN_CALLS) return { ok: false, message: `${MAX_OPEN_CALLS} calls of this server did not end yet. Wait for one of them.` }
@@ -363,7 +356,7 @@ export function createServerService(options: {
         const { result } = await inTurn(id, async () => {
           const running = runs.serverOf(id)
           const server = running ? ({ ok: true, value: running } as const) : await readServer(store, id)
-          if (server.ok) return runs.call(server.value, { tool, args, version })
+          if (server.ok) return runs.call(server.value, call)
           const message = server.error.kind === 'damaged' ? `The files of the local server "${id}" are damaged.` : `No local server has the id "${id}".`
           return { result: { ok: false, message } as const }
         })

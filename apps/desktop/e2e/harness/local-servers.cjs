@@ -33,7 +33,7 @@ async function approve(id) {
 /** Parses the answer here, because the programs of these scripts give small ones. */
 async function call(id, tool, args) {
   const { localServers, versionOf } = open()
-  const result = await localServers.callTool(id, { tool, args, version: await versionOf(id) })
+  const result = await localServers.callTool(id, { tool, args: JSON.stringify(args ?? {}), version: await versionOf(id) })
   return result.ok ? { ok: true, value: JSON.parse(result.json) } : result
 }
 

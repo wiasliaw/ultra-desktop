@@ -11,7 +11,7 @@ export const MAX_ARGUMENTS_LENGTH = 1_000_000
 export const MAX_ANSWER_LENGTH = 5_000_000
 /** Calls of one server that did not end yet, the running one included. */
 export const MAX_OPEN_CALLS = 100
-/** The arguments of these calls together. The main process holds them. */
+/** The arguments of these calls together. The main process holds them as text. */
 export const MAX_OPEN_ARGUMENTS_LENGTH = 2_000_000
 
 /** The keys and the values of one server together. A value counts as JSON. */

@@ -10,9 +10,13 @@ export type CallResult =
    */
   { readonly ok: true; readonly json: string } | { readonly ok: false; readonly message: string }
 
-export interface QueuedCall {
+export interface ToolCall {
   readonly tool: string
-  /** JSON. */
+  /**
+   * The JSON text of one object. The page of the server parses it. The main process keeps it until the call ends, so it
+   * must not build the object: a text of 1 MB can hold hundreds of thousands of values, and the memory for them ends the
+   * other servers.
+   */
   readonly args: string
   /** The version that the caller checked. The call runs on this version or not at all. */
   readonly version: string
@@ -24,7 +28,7 @@ export interface ServerRuns {
   settle(server: StoredServer): Promise<LocalServerStatus>
   stop(id: ServerId, reason: string, when: 'now' | 'after-the-call'): Promise<void>
   /** Puts a call into the queue of the server and returns at once. The result comes later. */
-  call(server: StoredServer, call: QueuedCall): Promise<{ readonly result: Promise<CallResult> }>
+  call(server: StoredServer, call: ToolCall): Promise<{ readonly result: Promise<CallResult> }>
   /** The stored server of an approved program, also when that program stopped or did not start. */
   serverOf(id: string): StoredServer | undefined
   announceRemoval(id: ServerId): void

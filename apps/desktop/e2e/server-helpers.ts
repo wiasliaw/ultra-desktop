@@ -3,7 +3,6 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ToolCall } from '../src/main/server-service'
 import type { LocalServerEvent } from '../src/shared/local-servers'
 
 type Entry = typeof import('../src/main/index')
@@ -80,10 +79,10 @@ export const serversOf = (app: ElectronApplication) => ({
     return 'reason' in server ? { ok: false, message: server.reason } : { ok: true }
   },
   /** Parses the answer in the test process. The app must not do that. */
-  async call(id: string, tool: string, args: ToolCall['args'] = {}): Promise<Called> {
+  async call(id: string, tool: string, args: Readonly<Record<string, unknown>> = {}): Promise<Called> {
     const server = await inService(app, 'read', id)
     if (!server.ok) return { ok: false, message: server.error.kind }
-    const result = await inService(app, 'callTool', id, { tool, args, version: server.value.version })
+    const result = await inService(app, 'callTool', id, { tool, args: JSON.stringify(args), version: server.value.version })
     return result.ok ? { ok: true, value: JSON.parse(result.json) as unknown } : result
   }
 })
@@ -123,15 +122,19 @@ export const inServerPage = (app: ElectronApplication, script: string): Promise<
     script
   )
 
-/** Ends the app when its processes hold more than 2 GB, and after 60 seconds, so a broken protection does not take the memory of the machine. */
-export function limitAppMemory(app: ElectronApplication): void {
+/**
+ * Ends the app when its main process holds more than 2 GB or all of its processes hold more than `allMb`, and after 60
+ * seconds, so a broken protection does not take the memory of the machine.
+ */
+export function limitAppMemory(app: ElectronApplication, allMb = 2048): void {
   const main = app.process()
   const began = Date.now()
   const timer = setInterval(() => {
     const processes = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
     const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, parent]) => pid === main.pid || parent === main.pid)
     const mb = ofApp.reduce((sum, [, , kb]) => sum + kb! / 1024, 0)
-    if (mb > 2048 || Date.now() - began > 60_000) main.kill('SIGKILL')
+    const mainMb = (ofApp.find(([pid]) => pid === main.pid)?.[2] ?? 0) / 1024
+    if (mainMb > 2048 || mb > allMb || Date.now() - began > 60_000) main.kill('SIGKILL')
   }, 200)
   main.once('exit', () => clearInterval(timer))
 }

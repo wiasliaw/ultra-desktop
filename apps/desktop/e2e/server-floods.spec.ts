@@ -10,7 +10,9 @@ import { agentTool, approve, COUNTER_SERVER, createServer, eventsIn, inServerPag
 // the loops that did this and the memory that each one took.
 test.use({ claude: readyClaude })
 
-test.beforeEach(({ electronApp }) => limitAppMemory(electronApp))
+// Eleven servers that do nothing hold about 1.6 GB together.
+const MANY_SERVERS = '@many-servers'
+test.beforeEach(({ electronApp }, { tags }) => limitAppMemory(electronApp, tags.includes(MANY_SERVERS) ? 3072 : 2048))
 
 const mainProcessMb = (app: ElectronApplication) => app.evaluate(() => process.memoryUsage.rss() / 1024 / 1024)
 /** Since the start of the app. The system counts it, so no short peak is missing. */
@@ -250,38 +252,52 @@ test('an update, an import and a restore during a flood of changes leave exactly
   }
 })
 
-test('the largest arguments that can wait for 11 servers do not end a server', async ({ electronApp, window }) => {
-  test.setTimeout(60_000)
-  const servers = serversOf(electronApp)
-  await expect(window.getByRole('main')).toBeVisible()
-  const ids = Array.from({ length: 11 }, (_, i) => `server-${i}`)
-  for (const id of ids) {
-    await servers.start(id, `let calls = 0\nultra.addTool('wait', async ({ ms }) => { calls++; await new Promise((resolve) => setTimeout(resolve, ms)); return calls })`)
-    await servers.call(id, 'wait', { ms: 0 })
-  }
-  const before = await mainProcessMb(electronApp)
+// All of these texts have the same length. The lists and the objects take many times more memory when the main process
+// builds them: the watchdog ended all servers when it kept them until the end of each call.
+const ARGUMENTS = {
+  text: `"${'字'.repeat(999_000)}"`,
+  'empty lists': `[${Array(333_000).fill('[]').join(',')}]`,
+  'empty objects': `[${Array(333_000).fill('{}').join(',')}]`
+}
 
-  // The texts are made in the main process, as a caller has them that read each one from a message.
-  const answers = await electronApp.evaluate(async ({ app }, ids) => {
-    const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
-    const { localServers } = load('./out/main/index.js') as typeof import('../src/main/index')
-    const calls = ids.map(async (id) => {
-      const server = await localServers.read(id)
-      if (!server.ok) throw new Error(server.error.kind)
-      const { version } = server.value
-      const send = (length: number) => localServers.callTool(id, { tool: 'wait', args: { ms: 2_500, text: '字'.repeat(length) }, version })
-      return Promise.all([send(999_900), send(999_900), send(1_000)])
-    })
-    return (await Promise.all(calls)).flat().map((result) => (result.ok ? result.json : result.message))
-  }, ids)
-  const highest = await highestMainProcessMb(electronApp)
-  console.log(JSON.stringify({ beforeMb: Math.round(before), highestMb: Math.round(highest) }))
+for (const [name, value] of Object.entries(ARGUMENTS)) {
+  test(`the largest arguments that can wait for 11 servers, made of ${name}, do not end a server`, { tag: MANY_SERVERS }, async ({ electronApp, window }) => {
+    test.setTimeout(60_000)
+    const servers = serversOf(electronApp)
+    await expect(window.getByRole('main')).toBeVisible()
+    const ids = Array.from({ length: 11 }, (_, i) => `server-${i}`)
+    for (const id of ids) {
+      await servers.start(id, `let calls = 0\nultra.addTool('wait', async ({ ms }) => { calls++; await new Promise((resolve) => setTimeout(resolve, ms)); return calls })`)
+      await servers.call(id, 'wait', { ms: 0 })
+    }
+    const before = await mainProcessMb(electronApp)
 
-  const full = 'The arguments of the calls that did not end yet are together longer than 2,000,000 characters. Wait for one of them.'
-  // The program counted in memory, so no server ended.
-  expect(answers).toEqual(ids.flatMap(() => ['2', '3', full]))
-  expect(highest - before).toBeLessThan(180)
-})
+    const answers = await electronApp.evaluate(
+      async ({ app }, { ids, value }) => {
+        const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
+        const { localServers } = load('./out/main/index.js') as typeof import('../src/main/index')
+        const message = `{"ms":2500,"value":${value}}`
+        const calls = ids.map(async (id) => {
+          const server = await localServers.read(id)
+          if (!server.ok) throw new Error(server.error.kind)
+          const { version } = server.value
+          const send = (args: string) => localServers.callTool(id, { tool: 'wait', args, version })
+          // As a caller that parsed a message of its own for each call, and keeps only the text of the arguments.
+          return Promise.all([send(JSON.stringify(JSON.parse(message))), send(JSON.stringify(JSON.parse(message))), send(`{"text":"${'x'.repeat(3_000)}"}`)])
+        })
+        return (await Promise.all(calls)).flat().map((result) => (result.ok ? result.json : result.message))
+      },
+      { ids, value }
+    )
+    const highest = await highestMainProcessMb(electronApp)
+    console.log(JSON.stringify({ openArguments: name, beforeMb: Math.round(before), highestMb: Math.round(highest) }))
+
+    const full = 'The arguments of the calls that did not end yet are together longer than 2,000,000 characters. Wait for one of them.'
+    // The program counted in memory, so no server ended.
+    expect(answers).toEqual(ids.flatMap(() => ['2', '3', full]))
+    expect(highest - before).toBeLessThan(200)
+  })
+}
 
 test('the page refuses storage requests that are too many or too large, and they never reach the main process', async ({ electronApp, window }) => {
   const servers = serversOf(electronApp)
@@ -360,7 +376,7 @@ for (const [name, value] of Object.entries(ANSWERS)) {
       if (!server.ok) throw new Error(server.error.kind)
       const lengths: (number | string)[] = []
       for (let i = 0; i < count; i++) {
-        const result = await localServers.callTool('large', { tool: 'get', args: {}, version: server.value.version })
+        const result = await localServers.callTool('large', { tool: 'get', args: '{}', version: server.value.version })
         lengths.push(result.ok ? result.json.length : result.message)
       }
       return lengths

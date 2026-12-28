@@ -76,7 +76,7 @@ async function createApproved(changes: Record<string, unknown> = {}): Promise<st
   await approve(id)
   return id
 }
-const call = async (id: string, name = 'add', args: Record<string, unknown> = {}) => service.callTool(id, { tool: name, args, version: (await read(id)).version })
+const call = async (id: string, name = 'add', args: Record<string, unknown> = {}) => service.callTool(id, { tool: name, args: JSON.stringify(args), version: (await read(id)).version })
 /** A `set` of the program that runs now. */
 const set = (id: string, key: string, json: string) => runtime.programs.get(id)!.storage.change([{ request: 1, op: 'set', key, json }])
 
@@ -225,14 +225,14 @@ describe('a connector list that the app cannot read', () => {
     await service.startAll()
 
     expect(runtime.log).toEqual([`start ${id}`])
-    expect(await service.callTool(id, { tool: 'add', args: {}, version: versions[id]! })).toEqual({ ok: true, json: '"called"' })
-    expect(await service.callTool(uses, { tool: 'add', args: {}, version: versions[uses]! })).toEqual({
+    expect(await service.callTool(id, { tool: 'add', args: '{}', version: versions[id]! })).toEqual({ ok: true, json: '"called"' })
+    expect(await service.callTool(uses, { tool: 'add', args: '{}', version: versions[uses]! })).toEqual({
       ok: false,
       message: 'The app cannot check this server now, for example because it cannot read the list of connectors. Try again later.'
     })
 
     listFails = false
-    expect(await service.callTool(uses, { tool: 'add', args: {}, version: versions[uses]! })).toEqual({ ok: true, json: '"called"' })
+    expect(await service.callTool(uses, { tool: 'add', args: '{}', version: versions[uses]! })).toEqual({ ok: true, json: '"called"' })
   })
 })
 
@@ -252,13 +252,13 @@ describe('callTool', () => {
     const started = ['start counter']
 
     const refused = async (server: string, changes: Partial<Parameters<ServerService['callTool']>[1]>) => {
-      const result = await service.callTool(server, { tool: 'add', args: {}, version, ...changes })
+      const result = await service.callTool(server, { tool: 'add', args: '{}', version, ...changes })
       return result.ok ? 'called' : result.message
     }
     expect(await refused(id, { tool: 'drop' })).toBe('This server has no tool drop. Its tools: add.')
     expect(await refused(id, { tool: 'constructor' })).toBe('This server has no tool constructor. Its tools: add.')
     expect(await refused(id, { version: 'f'.repeat(64) })).toBe('The server changed after this call was checked. Read its tools again and repeat the call.')
-    expect(await refused(id, { args: { text: 'x'.repeat(1_000_000) } })).toBe('The arguments are longer than 1,000,000 characters.')
+    expect(await refused(id, { args: JSON.stringify({ text: 'x'.repeat(1_000_000) }) })).toBe('The arguments are longer than 1,000,000 characters.')
     expect(await refused('gone', {})).toBe('No local server has the id "gone".')
     expect(await refused('damaged', {})).toBe('The files of the local server "damaged" are damaged.')
     expect(await refused('../counter', {})).toBe('No local server has the id "../counter".')
@@ -270,7 +270,7 @@ describe('callTool', () => {
     const { version } = await read(id)
 
     const updated = update(id, { code: '// 2' })
-    const called = service.callTool(id, { tool: 'add', args: {}, version })
+    const called = service.callTool(id, { tool: 'add', args: '{}', version })
 
     await updated
     expect(await called).toMatchObject({ ok: false, message: expect.stringMatching(/^The server changed after this call was checked/) as unknown })
@@ -302,7 +302,7 @@ describe('the arguments of the calls that did not end', () => {
     const held = new Promise<void>((resolve) => (release = resolve))
     runtime.duringCall = (program) => (program.id === id ? held : Promise.resolve())
     const { version } = await read(id)
-    const send = (server: string, length: number, of = version) => service.callTool(server, { tool: 'add', args: { text: 'x'.repeat(length - '{"text":""}'.length) }, version: of })
+    const send = (server: string, length: number, of = version) => service.callTool(server, { tool: 'add', args: JSON.stringify({ text: 'x'.repeat(length - '{"text":""}'.length) }), version: of })
 
     const calls = Array.from({ length: MAX_OPEN_ARGUMENTS_LENGTH / MAX_ARGUMENTS_LENGTH }, () => send(id, MAX_ARGUMENTS_LENGTH))
     const full = { ok: false, message: 'The arguments of the calls that did not end yet are together longer than 2,000,000 characters. Wait for one of them.' }

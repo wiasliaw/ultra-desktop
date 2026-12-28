@@ -142,7 +142,13 @@ window.startWorker = (kit, toolsJson, storageJson) => {
 
   window.call = async (request) => {
     const { name, inputSchema } = tools.find(({ name }) => name === request.tool)!
-    const problem = argumentProblem(name, inputSchema, JSON.parse(request.args))
+    let args: unknown
+    try {
+      args = JSON.parse(request.args)
+    } catch {
+      return failure(`The arguments for the tool ${name} are not JSON.`)
+    }
+    const problem = argumentProblem(name, inputSchema, args)
     if (problem !== undefined) return failure(problem)
     const answer = await ask(request)
     if (!answer.ok) return failure(answer.message)

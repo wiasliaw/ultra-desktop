@@ -160,12 +160,16 @@ test('a call that does not fit the manifest never reaches the program', async ({
   expect(await servers.call(id, 'greet', {})).toEqual({ ok: false, message: expect.stringContaining('required property "name"') })
   expect(await servers.call(id, 'greet', { name: 'Mika', more: 1 })).toEqual({ ok: false, message: expect.stringContaining(message) })
   expect(await servers.call(id, 'delete_all')).toEqual({ ok: false, message: 'This server has no tool delete_all. Its tools: greet, calls.' })
-  expect(await inService(electronApp, 'callTool', id, { tool: 'greet', args: { name: 'Mika' }, version: 'f'.repeat(64) })).toEqual({
+  expect(await inService(electronApp, 'callTool', id, { tool: 'greet', args: '{"name":"Mika"}', version: 'f'.repeat(64) })).toEqual({
     ok: false,
     message: 'The server changed after this call was checked. Read its tools again and repeat the call.'
   })
+  for (const args of ['', '{"name":"Mika"', '{"name":"Mika"}); alert(1); ({}']) {
+    expect(await inService(electronApp, 'callTool', id, { tool: 'greet', args, version }), args).toEqual({ ok: false, message: 'The arguments for the tool greet are not JSON.' })
+  }
+  expect(await inService(electronApp, 'callTool', id, { tool: 'greet', args: '["Mika"]', version })).toEqual({ ok: false, message: expect.stringContaining(message) })
   expect(await count()).toEqual({ ok: true, value: 0 })
-  expect(await inService(electronApp, 'callTool', id, { tool: 'greet', args: { name: 'Mika' }, version })).toEqual({ ok: true, json: '"Hello Mika"' })
+  expect(await inService(electronApp, 'callTool', id, { tool: 'greet', args: '{"name":"Mika"}', version })).toEqual({ ok: true, json: '"Hello Mika"' })
   expect(await count()).toEqual({ ok: true, value: 1 })
 })
 
