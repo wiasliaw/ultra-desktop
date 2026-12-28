@@ -328,7 +328,8 @@ describe('the arguments of the calls that did not end', () => {
     const first = send('{}')
     expect(await send({ text: 'x' })).toEqual(notText)
     expect(await send(undefined)).toEqual(notText)
-    const large = JSON.stringify({ text: 'x'.repeat(MAX_ARGUMENTS_LENGTH - '{"text":""}'.length) })
+    // A little below the largest size, so that the open call above and two of these fit the limit, and a third does not.
+    const large = JSON.stringify({ text: 'x'.repeat(MAX_ARGUMENTS_LENGTH - 100) })
     const results = Array.from({ length: MAX_OPEN_ARGUMENTS_LENGTH / MAX_ARGUMENTS_LENGTH + 1 }, () => send(large))
     release()
 
