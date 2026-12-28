@@ -66,7 +66,7 @@ The data is one JSON file in the folder of the server. Each value is stored as t
 
 - Work during a call or a start never waits and uses none of the 10 seconds. The time limit of the call ends it.
 - A change that waits goes on at once when a call begins.
-- The program hears about a finished change at once, so a read never waits behind it.
+- The program hears about a finished change at once, so a read never waits behind it. Between two calls, a change can wait for the pace. A read after such a change waits with it.
 - The 10 seconds belong to the server and not to one run of the program. They come back with the time, at 1 percent, and after an update, an import, a restore or a new start of the app.
 
 The first version counted the work of the calls too. An honest program that awaited 800 changes in each call failed at its third call, with the time limit as the reason.
@@ -83,7 +83,7 @@ The agent chose each number. The product owner can overturn it. All are in `serv
 | Memory of one server | 512 MB | Not changed. |
 | Answer of one call | 5,000,000 characters | Not changed. The main process does not parse it any more, so its content does no harm. |
 | Arguments of one call | 1,000,000 characters | The same as one value of the storage. |
-| Arguments of all open calls of one server | 2,000,000 characters | The main process holds them until the call ends, with up to 3.9 bytes for each character. 11 servers at this limit need about 86 MB by calculation, and the main process grew by 117 MB in the test. The watchdog ends all servers at 256 MB. Before this limit, 100 calls with 1,000,000 characters each did that. |
+| Arguments of all open calls of one server | 2,000,000 characters | The main process holds their text until the call ends. The watchdog ends all servers when the main process grows by 256 MB. With 11 servers at this limit, it grew by 88 MB for a text of two-byte characters, 95 MB for empty lists and 137 MB for empty objects. Before this limit, 100 calls with 1,000,000 characters each ended all servers. See "Arguments". |
 | Open calls of one server | 100 | Each waits up to 10 seconds, so the last one already waits minutes. More calls only fill memory. |
 | Data of one server | 5,000,000 characters of keys and values | Each change writes the whole file. At this size a write takes about 7 ms. |
 | Keys | 10,000 | A list of all keys stays small, and so does the work for each write. |
@@ -117,6 +117,20 @@ Apple M4 Pro, 24 GB, macOS 27.3, Electron 45.6.0, built app.
 
 The parse does it. Without the parse the growth stays below the 256 MB at which the watchdog acts, also after thousands of answers. So the main process gives the answer to its caller as text. The two other options, a lower limit and a limit for a time window, are not necessary. One run for each row.
 
+### Arguments
+
+`callTool` takes the arguments as JSON text, and the page of the server parses them. The first version took an object, made the text itself, and kept the object until the call ended. Each copy of a text needs 1 or 2 bytes for each character. An object needs many times more when it holds many small values, and the limit counts only the characters.
+
+11 servers, each with two open calls of 1,000,000 characters:
+
+| Arguments | Object kept until the end of the call | Only the text kept |
+|---|---|---|
+| Empty lists | 249 to 525 MB. The watchdog ended all servers | 249 to 344 MB. All calls succeeded |
+| Empty objects | 251 to 593 MB. The watchdog ended all servers | 249 to 386 MB. All calls succeeded |
+| Text of two-byte characters | 245 to 358 MB. All calls succeeded | 257 to 345 MB. All calls succeeded |
+
+One run for each cell. The review measured the first two cells of the first version. The numbers are the memory of the main process before the calls and at the highest. In the second column the caller built each object once, as a caller that parses a message does, and then kept only the text.
+
 ### Reads
 
 The first version sent reads to the main process too. A program that read one value of 999,000 two-byte characters again and again reached its own limit of 512 MB after 294 reads, in 9.7 seconds. The copies of the values filled its memory faster than Chromium freed them. The page now answers reads from its copy.
@@ -149,7 +163,7 @@ The pace, in the app, with a storage of 4,000,000 two-byte characters:
 | The same call while the loop waits | 2,200 ms. The change of the loop that waited goes on, and the two take turns |
 | The same call after the loop | 1,045 ms |
 
-A call with 600 awaited small changes, 8 times in a row, took 2.8 to 3.0 seconds each time.
+A call with 600 awaited small changes, 8 times in a row, took 2.9 to 3.6 seconds each time, in two runs.
 
 A loop that changed four values of 999,000 two-byte characters made the main process grow by 224 MB when each write joined the whole file into one text. That is close to the 256 MB of the watchdog. The app now keeps each entry as bytes and writes the parts. The same loop then grew it by 82 and 99 MB in two runs.
 
@@ -163,6 +177,7 @@ Ten starts of the app for each column. Median, and the range.
 | All servers run | | 549 (518 to 586) ms |
 | Quit, until the process of the app is gone | 138 (133 to 149) ms | 195 (181 to 204) ms |
 
+- **The lock for one app changes nothing here.** The table is from before the lock. The review measured again with it, on the same machine: the window took 267 and 260.5 ms, and the quit took 145 and 190 ms. Only "All servers run" was slower: 612.5 (577 to 767) ms. The first four times of "Changes" were 12 to 21 percent longer in the same run. We do not know whether the machine or the code is the cause.
 - **The window does not wait.** When the servers started together with the window, the window took 390 ms. So they start after it.
 - **The quit takes about 57 ms longer with 10 servers.** That is the time that Electron needs to end 10 more processes. Our own code takes 6 to 16 ms of it. We tried to leave the end to Electron, and to kill the processes first: both took the same time.
 
@@ -209,6 +224,7 @@ Each test in the app starts the server in the way of the app: the agent tool sto
 | No write after a stop | A stop does not wait for the last write | "an update, an import and a restore during a flood of changes leave exactly the data that they should", and a unit test |
 | No write after a new page | A new page does not wait for the last write of the old one | "is over before the next page reads the storage", a unit test. The app loads the page more slowly than it writes, so a test in the app does not show it |
 | An approval counts only for a URL that the user saw | The approval takes any value that the object gives for the name | "takes no answer for a connector whose id is a name of each object, when the screen showed no URL for it", a unit test |
+| No object of the arguments in the main process | The main process builds the arguments and keeps them until the call ends | "the largest arguments that can wait for 11 servers, made of empty lists, do not end a server", and the same with empty objects |
 | One app for each user data folder | The second app runs | "a second app on the same user data folder ends, shows the window of the first one, and changes no data" |
 | The pace never delays a call | The work of a call counts like any other | "a call that awaits hundreds of changes succeeds each time" |
 
@@ -230,7 +246,7 @@ The tests are in `server-floods.spec.ts` and run one after the other. The memory
 | Changes that are too large | 248 MB | 3,133 changes, all refused in the page |
 | Large changes for 18 seconds, then calls | 332 MB | The loop got slow, the calls did not |
 | A flood of changes, with 4 updates, 4 imports and 4 restores | 315 MB | The storage held exactly the data of the snapshot or the file |
-| The largest arguments that can wait, for 11 servers | 358 MB | All calls succeeded. The process began at 245 MB |
+| The largest arguments that can wait, for 11 servers | 345, 344 and 386 MB | Text, empty lists and empty objects. All calls succeeded |
 | 10,050 and 50 large requests at once | 243 MB | The page refused what was over the limit |
 | 40 answers with 1.6 million empty lists | 293 MB | The second server kept its memory |
 | 40 answers of 4.9 million two-byte characters | 342 MB | The second server kept its memory |
@@ -244,7 +260,7 @@ The tests are in `server-floods.spec.ts` and run one after the other. The memory
 
 The storage tests fill the storage first, so they begin at about 250 MB.
 
-A program that sends requests and never waits fills its own memory and ends at its limit. A loop that waits runs on in the background, and the app window answered within 23 ms at the slowest. All numbers of this table come from one run.
+A program that sends requests and never waits fills its own memory and ends at its limit. A loop that waits runs on in the background, and the app window answered within 23 ms at the slowest. The numbers of this table come from one run, and those of the arguments from a later one.
 
 ## Options that lost
 
@@ -257,6 +273,7 @@ A program that sends requests and never waits fills its own memory and ends at i
 | `set` resolves before the write, and the app writes later | The app can die in between, and a quit must wait for the write. |
 | One file for each key | The snapshot, the export and the restore then need many files in one step. |
 | A database such as SQLite | The data is small and one file is easy to copy, read and check. Look at it again when a real server needs more than 5,000,000 characters. |
+| `callTool` takes the arguments as an object | The main process can then keep the object by accident, and it did. With text there is no object to keep, and a caller that has the text never builds one. |
 | Check the arguments in the main process | A pattern of the agent can hold the main thread. |
 | Ajv for the check | It generates code from the schema, and the agent wrote the schema. That code would run in the page, which the program must not reach. `@cfworker/json-schema` 4.1.9 generates no code and has no dependency. |
 | Start a server at its first call | The owner decided that servers start with the app. Ten servers cost the window no time. |
@@ -275,9 +292,14 @@ A program that sends requests and never waits fills its own memory and ends at i
 
 ### The gateway
 
-- **Call `callTool(id, { tool, args, version })`.** Take `version` from the same `read(id)` that gave the tool list and the read-only mark. When the server changed since then, the app refuses the call, and no line of the new program runs for it.
+- **Call `callTool(id, { tool, args, version })`.** `args` is the JSON text of one object. The page of the server refuses a text that is not JSON. Take `version` from the same `read(id)` that gave the tool list and the read-only mark. When the server changed since then, the app refuses the call, and no line of the new program runs for it.
 - **Do not refuse a call because the server is stopped.** The next call is what starts it. The rule of `connector-in-session.md` to refuse a call before an approval card is for "needs approval" and "error".
 - **The arguments of all open calls have one limit for each server.** A caller that sends several large calls together gets a refusal and must wait for one of them.
+- **Nobody may hold the object of the arguments while a call is open.** The limit counts text. For two open calls with 1,000,000 characters each, the review found 14.5 MB of objects for each server with empty lists and 22 MB with empty objects, and 2.5 to 2.8 MB with only the text. The present code for connectors holds the object in two places. The MCP package builds it from the message, and the handler of `tools/call` in `agent-endpoint.ts` keeps it until the call ends, also while an approval card waits. The chat keeps it in its list until the conversation ends (`chat-service.ts`). So the way from the agent must make the text early, drop the object and store a short form for the chat, or have a limit of its own. An artifact can send the text itself.
+- **Limit the calls of one caller.** The pace of the disk work does not limit a caller, because it never delays a change during a call. The review measured this:
+  - 100 calls of a tool that does nothing took 150 ms. In that time a loop in the background made 28 changes. That is 187 each second, close to its full speed of 197. Without calls it gets about two.
+  - Four servers wrote files of about 12 MB for the 8.5 seconds of a call, two times. A fifth server then needed up to 2.0 seconds for 50 awaited small changes, and 0.2 seconds before. The app window still answered within 24 ms.
+  - By reading the code, not measured: 100 open calls of a tool that never ends give its program 100 times 10 seconds of work on the disk at full speed, because each call starts the program again.
 - **`callTool` always gives a result.** When the app cannot check the server, for example because the connector list cannot be read, the result is a failure with a reason.
 - **The answer is text from a program.** `{ ok: true, json }` holds what the program returned. Do not parse it in the main process, also not to check it or to log it. The process of the server makes the text, so it can be anything, also text that is not JSON. The MCP packages parse what passes through them, so measure this path again with the empty lists.
 - **The derived read-only mark does not exist yet.** `read(id)` gives the mark of the agent.
@@ -306,11 +328,12 @@ A program that sends requests and never waits fills its own memory and ends at i
 
 - We wrote each program. One machine and one macOS version.
 - Not tested: a full disk, a disk that is slower than ours, sleep and wake, a signed app, more than 11 servers at once.
+- When the path of the storage file is a folder, the state is "error", and the note names an import and a restore. Both fail there, and only a removal helps. The app never makes this state. We did not change this, because a repair would delete a folder that somebody else made.
 - A failed write is tested with a folder in the place of the file. The program gets the reason and keeps the old data.
 - With a large storage, a loop can still write about 9 MB each second without an end. That is a calculation: 12 MB in 14 ms, and 1 percent of the time. Nothing tells the user about it. During a call there is no limit but the time of the call.
 - A removal deletes several files, one after the other. When the app dies in the middle, the server is damaged or its manifest is gone, and the user can remove it again. We tested both states, and not the moment itself.
 - The check of a schema at the start does not find each problem. A schema whose parts call each other without end, for example through `allOf`, still fails at the call.
-- These tables have no file with the raw results: the answers, the reads, the changes with a joined text, the window that started together with the servers (390 ms), our own part of the quit (6 to 16 ms), the full storages, the calls after a loop, and the programs that try to harm the app. The numbers come from the output of single runs. The tests print the last two again.
+- These tables have no file with the raw results: the answers, the arguments, the reads, the changes with a joined text, the window that started together with the servers (390 ms), our own part of the quit (6 to 16 ms), the full storages, the calls after a loop, and the programs that try to harm the app. The numbers come from the output of single runs. The tests print the arguments and the last two again.
 - The development mode now watches each file of the page script. We did not run that mode.
 - The table of answers comes from one run for each row, with the code from before this work. The test repeats the first case with 40 answers and the new code.
 
@@ -331,4 +354,5 @@ cd apps/desktop && pnpm test:e2e e2e/server-floods.spec.ts
 | File in `docs/decisions/server-service/results/` | What it holds |
 |---|---|
 | `start-and-quit.jsonl` | Start and quit with 0 and 10 servers, and the changes of the storage |
+| `start-and-quit-with-lock.jsonl` | The same as the first one, measured by the review with the lock for one app |
 | `start-and-memory.jsonl` | Start time and memory of one server |
