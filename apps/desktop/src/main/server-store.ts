@@ -91,12 +91,9 @@ export interface StoredServer {
   readonly manifest: ServerManifest
   readonly code: string
   readonly version: ServerVersion
-  /** The last approval, which can be for another version or another URL. `serverState` decides whether it counts. */
+  /** The last approval, which can be for another version or another URL. `isApproved` decides whether it counts. */
   readonly approval?: ServerApproval
 }
-
-/** `approved` splits into running, error and stopped when the app can run a server. */
-export type ServerState = 'needs-approval' | 'approved'
 
 /** The URL that each connector points at now, by connector id. */
 export type ConnectorUrls = ReadonlyMap<string, string>
@@ -147,14 +144,14 @@ export function hasSameContent(server: StoredServer, definition: ServerDefinitio
  * not end the approval: a call to it fails, and no local server can take its id
  * (see `declaredConnectors`).
  */
-export function serverState({ manifest, version, approval }: StoredServer, urls: ConnectorUrls): ServerState {
-  const approved =
+export function isApproved({ manifest, version, approval }: StoredServer, urls: ConnectorUrls): boolean {
+  return (
     approval?.version === version &&
     manifest.upstream.every(({ connector }) => {
       const url = urls.get(connector)
       return url === undefined || url === approval.upstreamUrls[connector]
     })
-  return approved ? 'approved' : 'needs-approval'
+  )
 }
 
 /**
@@ -170,7 +167,7 @@ export function keptApproval(
   const tools = new Set(current.manifest.tools.map((tool) => tool.name))
   const upstream = new Set(current.manifest.upstream.map(toolKey))
   const grew = next.tools.some((tool) => !tools.has(tool.name)) || next.upstream.some((ref) => !upstream.has(toolKey(ref)))
-  if (serverState(current, urls) !== 'approved' || grew || upstreamWrites) return undefined
+  if (!isApproved(current, urls) || grew || upstreamWrites) return undefined
   return current.approval
 }
 
@@ -236,7 +233,8 @@ export async function createServer(store: ServerStore, id: ServerId, definition:
 }
 
 /**
- * Replaces the content of a server. `kept` is the approval that moves to the
+ * Replaces the content of a server. The program must not run, because it can
+ * change the storage during the copy. `kept` is the approval that moves to the
  * new version. The manifest names its code file, so the one step that replaces
  * the manifest replaces both. When the app dies before that step, the old
  * version is complete. When it dies after it, the new one is. An approval that
@@ -264,6 +262,20 @@ export async function updateServer(
   const oldCode = (await readdir(dir)).filter((name) => name.startsWith(CODE_PREFIX) && name !== codeFile(manifest))
   await Promise.all(oldCode.map((name) => rm(join(dir, name), { force: true })))
   return { manifest, code, version, approval }
+}
+
+/** Deletes the code, the approval, the storage and the snapshot. The program must not run. */
+export async function deleteServer(store: ServerStore, id: ServerId): Promise<void> {
+  const dir = folderOf(store, id)
+  // The manifest goes last. When the app dies before that, the server is damaged, and the user can remove it again.
+  for (const name of await readdir(dir)) if (name !== MANIFEST_FILE) await rm(join(dir, name), { recursive: true, force: true })
+  await rm(dir, { recursive: true, force: true })
+}
+
+/** The files with the data of a server. */
+export function dataFiles(store: ServerStore, id: ServerId): { readonly storage: string; readonly snapshot: string } {
+  const dir = folderOf(store, id)
+  return { storage: join(dir, STORAGE_FILE), snapshot: join(dir, SNAPSHOT_FILE) }
 }
 
 /** Only an answer of the user leads here, or an update that keeps such an answer. */

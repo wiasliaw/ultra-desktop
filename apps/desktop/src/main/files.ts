@@ -1,4 +1,4 @@
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { open, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 
 /** The path of `name` inside `root`, or undefined when that path is not a direct child of `root`. */
@@ -26,6 +26,20 @@ export async function readTextFile(path: string): Promise<string | undefined> {
 export async function replaceFile(path: string, data: string | Uint8Array): Promise<void> {
   const tempPath = `${path}.tmp`
   await writeFile(tempPath, data, { flush: true })
+  await rename(tempPath, path)
+}
+
+/** The same for a content in many parts. Does not join them, because each copy of a large content stays in memory for a while. */
+export async function replaceFileWithParts(path: string, parts: readonly Uint8Array[]): Promise<void> {
+  const tempPath = `${path}.tmp`
+  const file = await open(tempPath, 'w')
+  try {
+    const { bytesWritten } = await file.writev(parts)
+    if (bytesWritten !== parts.reduce((sum, part) => sum + part.length, 0)) throw new Error('the disk took only a part of the file')
+    await file.sync()
+  } finally {
+    await file.close()
+  }
   await rename(tempPath, path)
 }
 

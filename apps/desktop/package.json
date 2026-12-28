@@ -15,6 +15,7 @@
     "test:e2e": "node node_modules/electron/install.js && electron-vite build && electron-vite build -c e2e/harness/electron.vite.config.ts --ignoreConfigWarning && playwright test"
   },
   "devDependencies": {
+    "@cfworker/json-schema": "^4.1.9",
     "@playwright/test": "^1.65.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

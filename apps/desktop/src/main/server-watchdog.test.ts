@@ -10,10 +10,10 @@ const { createServerWatchdog } = await import('./server-watchdog')
 describe('createServerWatchdog', () => {
   it('tells the thread when a process ends, so the thread sends no signal to a process id that the system gave to another program', () => {
     vi.useFakeTimers()
-    const stop = createServerWatchdog().watch(4321, () => undefined)
+    const watch = createServerWatchdog().watch(4321, () => undefined)
     expect(toThread.mock.calls).toEqual([[{ pid: 4321, runs: true }]])
 
-    stop()
+    watch.stop()
     expect(toThread.mock.calls.at(-1)).toEqual([{ pid: 4321, runs: false }])
   })
 

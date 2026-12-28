@@ -7,6 +7,7 @@
   'use strict'
   const scope = globalThis
   const { parse, stringify } = JSON
+  const { keys } = Object
   const { eval: evaluate, setTimeout, setInterval } = scope
   const post = scope.postMessage.bind(scope)
   const listen = scope.addEventListener.bind(scope)
@@ -21,19 +22,58 @@
   }
 
   let loadProblem
+  let loaded = false
   const load = (code) => {
     // An error of the program leaves this function and goes to the error
     // listener, which knows its line. So the answer comes from the next task.
-    setTimeout(() => post(loadProblem === undefined ? { ok: true } : { ok: false, message: loadProblem }))
+    setTimeout(() => {
+      // The app compares the tools with the manifest once, so the list ends here.
+      loaded = true
+      post(loadProblem === undefined ? { ok: true, tools: keys(tools) } : { ok: false, message: loadProblem })
+    })
     evaluate(code)
   }
   const call = async ({ tool, args }) => {
     const handler = tools[tool]
     if (!handler) return post({ ok: false, message: `This server has no tool ${tool}.` })
     try {
-      post({ ok: true, json: stringify(await handler(parse(args))) })
+      post({ ok: true, json: stringify(await handler(parse(args))) ?? 'null' })
     } catch (error) {
       post({ ok: false, message: messageOf(error) })
+    }
+  }
+
+  // The page and the main process check and answer each request. This side only
+  // remembers who waits.
+  const waiting = new Map()
+  let lastRequest = 0
+  const ask = (op, key, json) =>
+    new Promise((resolve, reject) => {
+      const request = ++lastRequest
+      post({ request, op, key, json })
+      waiting.set(request, { resolve, reject })
+    })
+  const answered = ({ request, ok, json, message }) => {
+    const { resolve, reject } = waiting.get(request)
+    waiting.delete(request)
+    if (ok) resolve(json)
+    else reject(new Error(message))
+  }
+  const storage = {
+    async get(key) {
+      const json = await ask('get', key)
+      return json === undefined ? undefined : parse(json)
+    },
+    async set(key, value) {
+      const json = stringify(value)
+      if (json === undefined) throw new TypeError('The value is not a JSON value. To remove a key, call ultra.storage.delete.')
+      await ask('set', key, json)
+    },
+    async delete(key) {
+      await ask('delete', key)
+    },
+    async list() {
+      return parse(await ask('list')).sort()
     }
   }
 
@@ -48,8 +88,10 @@
     ultra: Object.freeze({
       addTool(name, handler) {
         if (typeof handler !== 'function') throw new TypeError(`The tool ${name} needs a function.`)
+        if (loaded) throw new Error(`The tool ${name} comes too late. Add each tool at the top level of the program, before any await.`)
         tools[name] = handler
-      }
+      },
+      storage: Object.freeze(storage)
     }),
     setTimeout: withFunction(setTimeout),
     setInterval: withFunction(setInterval),
@@ -84,10 +126,10 @@
   })
   listen('unhandledrejection', (event) => event.preventDefault())
   // The last step. A global that does not go away throws above, and then no program ever runs.
-  // The first message is the program, and each later one is a call.
+  // The first message is the program, and each later one is a call or the answer to a request.
   let receive = (code) => {
     receive = call
     load(code)
   }
-  listen('message', ({ data }) => receive(data))
+  listen('message', ({ data }) => (data.request === undefined ? receive(data) : answered(data)))
 })()
