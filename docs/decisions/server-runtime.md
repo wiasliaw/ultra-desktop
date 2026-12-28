@@ -8,7 +8,7 @@ Date: 2026-12-25. Status: answered by a prototype in the real app. This document
 
 This is the second answer. The first form ran the program in the page of the hidden window, and it failed the independent review. "What the review changed" says why.
 
-Nothing in the app starts a server yet, and the user sees no change.
+**Update of 2026-12-28.** The app now starts approved servers and gives them storage. `docs/decisions/server-service.md` has the states, the storage, the present limits and new measurements. This document still describes the sandbox. The sections that changed say so, and the measurements here are from the time before that work.
 
 ## The chosen form
 
@@ -16,17 +16,17 @@ Each server has one window that the app never shows (`show: false`). The window 
 
 The product owner named two forms as a "hidden sandboxed frame": a hidden `iframe` in the app window, and a frame in a separate hidden window. On 2026-12-27 the owner confirmed that a Worker of the page of a hidden window counts as the second one. The reason: the Worker runs in the same sandboxed process as the page, takes the content policy of the page, ends with the window, and has fewer APIs than the page. It is not a Node.js process and it has no Node.js API.
 
-- **Program.** Code of the app, the kit, runs first in the Worker. It removes each global that is not in a fixed list and each way to evaluate code, and then evaluates the program once. The program keeps the JavaScript language, timers, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `queueMicrotask` and a `console` that does nothing. It has no document, no window, no `fetch`, no storage and no message channel.
-- **Tools.** The program adds each tool with one function: `ultra.addTool('add', ({ a, b }) => a + b)`. A tool can be asynchronous. Its result must be JSON of at most 5,000,000 characters.
+- **Program.** Code of the app, the kit, runs first in the Worker. It removes each global that is not in a fixed list and each way to evaluate code, and then evaluates the program once. The program keeps the JavaScript language, timers, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `queueMicrotask` and a `console` that does nothing. It has no document, no window, no `fetch`, no storage of the browser and no message channel. Since 2026-12-28 it has `ultra.storage` from the app.
+- **Tools.** The program adds each tool with one function: `ultra.addTool('add', ({ a, b }) => a + b)`. A tool can be asynchronous. Its result must be JSON of at most 5,000,000 characters. Since 2026-12-28 the program must add its tools before its first evaluation ends, and exactly the tools of its manifest.
 - **Call path.** The main process runs a script in the page with `webContents.executeJavaScript`. The page passes the call to the Worker and gives back one answer. The page has no preload script and no channel to the app.
 - **Time limit.** A server does one start or one call at a time, and the others wait. Each one has 10 seconds from the beginning of its turn. The limit covers all of the turn: the start of the page and the program when the server does not run, and the tool. The wait for the turn does not count.
 - **Memory limit.** A server whose process holds more than 512 MB ends. The app reads the memory every 100 ms, so the limit is a check and not a ceiling. In the second review a tool that filled one array reached 1.3 GB before its server ended. The check reads resident memory. Memory that macOS compressed does not count, and we did not measure that case.
-- **End and restart.** At a limit, the app ends the window and its process. The call that runs fails with the reason. The next call starts the program again with empty memory. A program that fails its first start leaves its id free, so a corrected program can use the same id.
+- **End and restart.** At a limit, the app ends the window and its process. The call that runs fails with the reason. The next call starts the program again with empty memory. A program that fails its first start does not start again until an update.
 - **Watchdog.** A thread beside the main thread ends the processes of all servers in two cases: the main process grew by 256 MB within 10 seconds, or the main thread did not turn for 5 seconds. A server that starts after that counts the growth from zero, because the main process can hold the memory for longer.
 
-The code is `server-runtime.ts`, `server-page.js` (in the page), `server-worker.js` (the kit), `server-watchdog.ts` and `server-watchdog-thread.ts` in `apps/desktop/src/main`. The network wall is the one of milestone 1: `lockDownSession` and `lockDownWebContents` in `network-lockdown.ts`.
+The code is `server-runtime.ts`, `server-page.ts` (in the page), `server-worker.js` (the kit), `server-watchdog.ts` and `server-watchdog-thread.ts` in `apps/desktop/src/main`. The network wall is the one of milestone 1: `lockDownSession` and `lockDownWebContents` in `network-lockdown.ts`.
 
-The main process exports the runtime from its entry file, and the tests call it there. No page, IPC channel, environment variable or menu reaches it.
+The main process exports the server service from its entry file, and the tests call it there. No page, IPC channel, environment variable or menu reaches it. The service is the only user of the runtime.
 
 ### What the form changed in the app
 
@@ -199,6 +199,8 @@ The window is what costs. An empty hidden window takes about the same time, so a
 Memory is the footprint that Activity Monitor shows, read with `/usr/bin/footprint`. The program in this measurement holds no data. A real server adds its own data.
 
 ## What the next work must know
+
+`server-service.md` closes five of these points: the storage path, the limit of the queue, the limit for the size of a program (1 MB, in `server_create`), stop and replace, and the answer that is large as data. The tools of other connectors, the time limit for a slow connector and the other points are still open. The list below is the text of 2026-12-25.
 
 - **A server cannot start a request yet.** Storage and the tools of other connectors need a path from the Worker through the page to the main process. The path is a new way to flood the main process. The page must limit the number and the size of the requests, as it does for the answers.
 - **A call has one time limit for everything.** A tool that waits for a slow connector needs another rule. A program that needs more than 10 seconds for its start and its tool together never answers after its server ended.

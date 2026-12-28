@@ -32,7 +32,7 @@ The product owner gave the purpose on 2026-12-24: an artifact must be more than 
 | Tokens and other secrets | None |
 | Node.js API, Electron API, the API of the app page | None |
 | The data of another local server | None |
-| Storage | A key-value store from the app, with a size limit |
+| Storage | A key-value store from the app, with a size limit: 5,000,000 characters. See `server-service.md` |
 | Tools of other connectors | Only the tools that its manifest declares and the user approved |
 
 The same rule is a guard line of the project: code that the agent writes runs only in the sandbox of the app, with no file, no network and no token.
@@ -92,6 +92,8 @@ Place in the app: under **Connectors** with a **Local** mark. The option that lo
 3. After the approval, the app starts the server and registers it as a connector.
 4. When the app starts again, it starts each approved server.
 
+Built on 2026-12-28: the start after an approval, the start with the app, and the stop. `server-service.md` says when a server stops and starts again. Not built yet: the approval screen and the registration as a connector.
+
 When the user removes a server, the app deletes the storage and the snapshot of that server. The owner chose deletion.
 
 | Option that lost | Reason |
@@ -145,7 +147,7 @@ Not evaluated: an approval for each tool, an approval that expires.
 
 | Decision | Reason |
 |---|---|
-| Storage is a key-value store with a size limit. | Agent. No reason recorded, no limit value set. The owner can overturn it. |
+| Storage is a key-value store with a size limit. | Agent. No reason recorded. The limits and their reasons are in `server-service.md`. The owner can overturn it. |
 | **Export data** writes the whole storage of one server to one JSON file. The app writes the file. | The owner asked for a dump, in the sense of a database dump. |
 | **Import data** reads such a file into a chosen local server and replaces its data after a confirmation. | The owner asked for a way to move data from one store to another. |
 | Before the agent updates a server, the app saves one snapshot. **Restore data** returns to it. Only the latest snapshot is kept. | The owner approved the snapshot and the restore. The agent chose the count of one. No reason recorded. Cost: after two updates in a row, the copy from before the first update is gone. |
