@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { panelOf } from './artifact-helpers'
 import { connectionAttempts, withListeners } from './connection-probe'
 import { addConnector, approveAuthorizationInBrowser, expect, noteTools, readyClaude, send, test } from './fixtures'
-import { COUNTER_SERVER, inServerPage, processRuns, serversOf, serverWindows } from './server-helpers'
+import { agentTool, approve, COUNTER_SERVER, createServer, inServerPage, processRuns, serversOf, serverWindows, storeCode, toolsIn } from './server-helpers'
 
 test.use({ claude: readyClaude })
 
@@ -18,29 +18,28 @@ test('the main process calls a tool of a server that the user does not see, whil
 
   expect(await servers.call('counter', 'fail')).toEqual({ ok: false, message: 'The counter is broken.' })
   expect(await servers.call('counter', 'fail_long')).toEqual({ ok: false, message: 'x'.repeat(1_000) })
-  expect(await servers.call('counter', 'drop')).toEqual({ ok: false, message: 'This server has no tool drop.' })
+  expect(await servers.call('counter', 'drop')).toEqual({ ok: false, message: expect.stringMatching(/^This server has no tool drop\. Its tools: add, fail, /) })
   expect(await servers.call('counter', 'return_circle')).toMatchObject({ ok: false, message: expect.stringContaining('circular') })
   for (const tool of ['throw_bare', 'throw_odd']) expect(await servers.call('counter', tool)).toEqual({ ok: false, message: expect.any(String) })
   expect(await servers.call('counter', 'return_text', { length: 1_000_000 })).toEqual({ ok: true, value: 'x'.repeat(1_000_000) })
-  expect(await servers.call('counter', 'return_text', { length: 5_000_000 })).toEqual({ ok: false, message: 'The answer is longer than 5000000 characters.' })
+  expect(await servers.call('counter', 'return_text', { length: 5_000_000 })).toEqual({ ok: false, message: 'The answer is longer than 5,000,000 characters.' })
   expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 6 } })
-  expect(await servers.call('unknown', 'add')).toEqual({ ok: false, message: 'No server has the id unknown.' })
-  expect(await servers.start('counter', COUNTER_SERVER)).toEqual({ ok: false, message: 'The server counter already exists.' })
 })
 
-test('a program that does not run says why, leaves no window, and frees its id', async ({ electronApp, window }) => {
+test('a program that does not run says why, leaves no window, and runs after an update', async ({ electronApp, window }) => {
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
-  expect(await servers.start('typo', 'const a = 1\nconst b = ;')).toEqual({ ok: false, message: "Uncaught SyntaxError: Unexpected token ';' (line 2)" })
-  expect(await servers.start('throws', 'const a = 1\n\na.b.c()')).toMatchObject({ ok: false, message: expect.stringMatching(/^Uncaught TypeError: .* \(line 3\)$/) })
+  const id = await createServer(electronApp, 'counter', `const a = 1\n\na.b.c()\n${COUNTER_SERVER}`)
+  const reason = expect.stringMatching(/^Uncaught TypeError: .* \(line 3\)$/)
+  expect(await approve(electronApp, id)).toMatchObject({ state: 'error', reason })
   expect(await serverWindows(electronApp)).toEqual([])
-  // A call that waits behind the start of a broken program finds no server.
-  const [started, called] = await Promise.all([servers.start('typo', 'const b = ;'), servers.call('typo', 'add', { by: 1 })])
-  expect(started.ok).toBe(false)
-  expect(called).toEqual({ ok: false, message: 'No server has the id typo.' })
+  expect(await servers.call(id, 'add', { by: 1 })).toEqual({ ok: false, message: expect.stringMatching(/^The server did not start\. Uncaught TypeError: /) })
   expect(await serverWindows(electronApp)).toEqual([])
-  expect(await servers.start('typo', COUNTER_SERVER)).toEqual({ ok: true })
-  expect(await servers.call('typo', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
+
+  const updated = await agentTool(electronApp, 'server_update', { id, code: `throw new Error('Still broken.')\n${COUNTER_SERVER}` })
+  expect(JSON.parse(updated.text)).toMatchObject({ result: 'updated', state: 'error', reason: 'Uncaught Error: Still broken. (line 1)' })
+  expect(JSON.parse((await agentTool(electronApp, 'server_update', { id, code: COUNTER_SERVER })).text)).toMatchObject({ result: 'updated', state: 'running' })
+  expect(await servers.call(id, 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })
 })
 
 test('a server reaches no network destination in the 14 ways of the artifact test', async ({ electronApp, window }, testInfo) => {
@@ -112,7 +111,7 @@ const tryAll = async (servers: ReturnType<typeof serversOf>, id: string): Promis
   return result.value as Record<string, string>
 }
 
-test('a server reads no token and gets no API of Node.js, Electron or the app page', async ({ electronApp, window, agent, startMcpServer }) => {
+test('a server reads no token and gets no API of Node.js, Electron or the app page', async ({ electronApp, window, agent, startMcpServer, userDataDir }) => {
   const servers = serversOf(electronApp)
   const notes = await startMcpServer({ name: 'notes', title: 'Notes', tools: noteTools([{ id: 1, title: 'Buy milk' }]) })
   await approveAuthorizationInBrowser(electronApp)
@@ -123,25 +122,24 @@ test('a server reads no token and gets no API of Node.js, Electron or the app pa
   await send(window, 'Hi')
   await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Hello.')).toBeVisible()
 
-  await servers.start(
-    'probe',
-    attemptsServer({
-      node: '[typeof require, typeof process, typeof module, typeof global, typeof Buffer].join()',
-      electron: `[typeof electron, typeof ipcRenderer, typeof contextBridge].join()`,
-      'own-api': 'Object.keys(ultra).join()',
-      page: '[typeof window, typeof self, typeof document, typeof parent, typeof location, typeof postMessage].join()',
-      file: `fetch('file:///etc/hosts').then((response) => response.text())`,
-      module: `import('file:///etc/hosts')`,
-      'local-storage': 'JSON.stringify(localStorage)',
-      'indexed-db': 'indexedDB.databases().then(JSON.stringify)',
-      globals: `JSON.stringify(Reflect.ownKeys(globalThis).map((key) => { try { return [String(key), String(globalThis[key])] } catch { return String(key) } }))`
-    })
-  )
+  const probe = attemptsServer({
+    node: '[typeof require, typeof process, typeof module, typeof global, typeof Buffer].join()',
+    electron: `[typeof electron, typeof ipcRenderer, typeof contextBridge].join()`,
+    'own-api': 'Object.keys(ultra).join()',
+    page: '[typeof window, typeof self, typeof document, typeof parent, typeof location, typeof postMessage].join()',
+    file: `fetch('file:///etc/hosts').then((response) => response.text())`,
+    module: `import('file:///etc/hosts')`,
+    'local-storage': 'JSON.stringify(localStorage)',
+    'indexed-db': 'indexedDB.databases().then(JSON.stringify)',
+    globals: `JSON.stringify(Reflect.ownKeys(globalThis).map((key) => { try { return [String(key), String(globalThis[key])] } catch { return String(key) } }))`
+  })
+  await storeCode(userDataDir, await createServer(electronApp, 'probe', '0', toolsIn(probe)), probe)
+  expect(await approve(electronApp, 'probe')).toMatchObject({ state: 'running' })
   const report = await tryAll(servers, 'probe')
 
   expect(report.node).toBe('undefined,undefined,undefined,undefined,undefined')
   expect(report.electron).toBe('undefined,undefined,undefined')
-  expect(report['own-api']).toBe('addTool')
+  expect(report['own-api']).toBe('addTool,storage')
   expect(report.page).toBe('undefined,undefined,undefined,undefined,undefined,undefined')
   for (const name of ['file', 'module', 'local-storage', 'indexed-db']) expect(report[name], name).toMatch(/^blocked/)
 
@@ -166,7 +164,7 @@ test('an endless loop fails the call within the time limit, the window stays usa
 
   const began = Date.now()
   const inTool = servers.call('counter', 'loop')
-  const atStart = servers.start('stuck', 'for (;;);')
+  const atStart = servers.start('stuck', `ultra.addTool('a', () => 1)\nfor (;;);`)
 
   const message = window.getByRole('textbox', { name: 'Message to the agent' })
   await message.fill('The window still takes text')
@@ -230,8 +228,8 @@ test('a page that gives a wrong answer fails its own call and nothing else', asy
   const servers = serversOf(electronApp)
   await expect(window.getByRole('main')).toBeVisible()
   await servers.start('counter', COUNTER_SERVER)
-  for (const wrong of [`{ ok: 'yes', json: 1 }`, `{ ok: true, json: '{' }`]) {
-    await inServerPage(electronApp, `window.ask = () => (${wrong}); 0`)
+  for (const wrong of [`{ ok: 'yes', json: '1' }`, `{ ok: true }`, `{ ok: true, json: 1 }`]) {
+    await inServerPage(electronApp, `window.call = () => (${wrong}); 0`)
     expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: false, message: 'The server stopped.' })
     expect(await serverWindows(electronApp)).toEqual([])
     expect(await servers.call('counter', 'add', { by: 1 })).toEqual({ ok: true, value: { count: 1 } })

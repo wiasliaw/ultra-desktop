@@ -1,25 +1,31 @@
 import { app } from 'electron'
+import { MEMORY_LIMIT_MB } from './server-limits'
 import { CHECK_MS, type WatchdogMessage } from './server-watchdog-limits'
 import startThread from './server-watchdog-thread?nodeWorker'
 
-const MEMORY_LIMIT_MB = 512
+export interface Watch {
+  stop(): void
+  /** Whether the watchdog ended the process because the main process was flooded. Each server ends then, also one that did nothing. */
+  endedForAll(): boolean
+}
 
 export interface ServerWatchdog {
   /**
-   * Watches the process of a server until the returned function runs. Calls `end` when the process holds too much
-   * memory. Ends the process by its id when the main process is flooded, also while the main thread is blocked.
+   * Watches the process of a server until `stop`. Calls `end` when the process holds too much memory. Ends the process
+   * by its id when the main process is flooded, also while the main thread is blocked.
    */
-  watch(pid: number, end: (reason: string) => void): () => void
+  watch(pid: number, end: (reason: string) => void): Watch
 }
+
+const sharedNumber = () => new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
 
 export function createServerWatchdog(): ServerWatchdog {
   const watched = new Map<number, (reason: string) => void>()
+  const beats = sharedNumber()
   let tellThread: ((message: WatchdogMessage) => void) | undefined
 
   const start = () => {
-    const shared = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)
-    const beats = new Int32Array(shared)
-    const thread = startThread({ workerData: shared })
+    const thread = startThread({ workerData: beats.buffer })
     setInterval(() => {
       Atomics.add(beats, 0, 1)
       if (watched.size === 0) return
@@ -35,11 +41,15 @@ export function createServerWatchdog(): ServerWatchdog {
       // A signal to process 0 goes to the app itself.
       if (pid <= 0) throw new Error('The page of the server has no process.')
       const tell = (tellThread ??= start())
+      const ended = sharedNumber()
       watched.set(pid, end)
-      tell({ pid, runs: true })
-      return () => {
-        watched.delete(pid)
-        tell({ pid, runs: false })
+      tell({ pid, runs: true, ended: ended.buffer })
+      return {
+        stop() {
+          watched.delete(pid)
+          tell({ pid, runs: false })
+        },
+        endedForAll: () => Atomics.load(ended, 0) === 1
       }
     }
   }

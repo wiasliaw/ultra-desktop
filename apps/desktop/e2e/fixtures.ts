@@ -1,7 +1,9 @@
 import { test as base, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { fakeAgentCommand, readFakeAgentLog, type FakeAgentLogEntry, type FakeAgentScript } from '@ultra-desktop/agent-runner/testing'
 import { startFakeMcpServer, type FakeMcpServer, type FakeTool } from '@ultra-desktop/mcp-gateway/testing'
+import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SCRIPTED_LAUNCH_ARGS } from '../acceptance/env'
@@ -33,6 +35,8 @@ export interface FakeAgent {
 
 export interface AppLauncher {
   launch(): Promise<ElectronApplication>
+  /** Starts the app with the same folders and without a driver, and waits until it ends. Kills it after 15 seconds. */
+  run(): Promise<{ readonly exitCode: number | null; readonly output: string }>
   readonly output: string[]
 }
 
@@ -84,23 +88,30 @@ export const test = base.extend<{
   launcher: async ({ userDataDir, homeDir, claudeBinDir, agent }, use) => {
     const apps: ElectronApplication[] = []
     const output: string[] = []
+    const env = {
+      ...process.env,
+      HOME: homeDir,
+      PATH: [claudeBinDir, ...SYSTEM_PATH].join(':'),
+      ULTRA_USER_DATA_DIR: userDataDir,
+      ULTRA_AGENT_DEFINITION: agent.definitionPath
+    }
     await use({
       output,
       async launch() {
-        const app = await electron.launch({
-          args: ['.', ...SCRIPTED_LAUNCH_ARGS],
-          env: {
-            ...process.env,
-            HOME: homeDir,
-            PATH: [claudeBinDir, ...SYSTEM_PATH].join(':'),
-            ULTRA_USER_DATA_DIR: userDataDir,
-            ULTRA_AGENT_DEFINITION: agent.definitionPath
-          }
-        })
+        const app = await electron.launch({ args: ['.', ...SCRIPTED_LAUNCH_ARGS], env })
         app.process().stdout?.on('data', (chunk: Buffer) => output.push(chunk.toString()))
         app.process().stderr?.on('data', (chunk: Buffer) => output.push(chunk.toString()))
         apps.push(app)
         return app
+      },
+      async run() {
+        const executable = createRequire(import.meta.url)('electron') as string
+        // Playwright gives the app the same two switches, so no test touches the keychain of the system.
+        const child = spawn(executable, ['.', ...SCRIPTED_LAUNCH_ARGS, '--use-mock-keychain', '--password-store=basic'], { env, timeout: 15_000, killSignal: 'SIGKILL' })
+        let output = ''
+        for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => (output += chunk.toString()))
+        const exitCode = await new Promise<number | null>((resolve, reject) => child.once('error', reject).once('close', resolve))
+        return { exitCode, output }
       }
     })
     await Promise.all(apps.map((app) => app.close().catch(() => undefined)))

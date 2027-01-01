@@ -1,32 +1,101 @@
-import type { ElectronApplication } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { LocalServerEvent } from '../src/shared/local-servers'
 
 type Entry = typeof import('../src/main/index')
+export type LocalServers = Entry['localServers']
 
 /**
- * Drives the server runtime of the real app from its main process. The runtime
- * is an export of the built entry file. The file runs already, so `require`
- * returns the module that the app uses.
+ * Calls one function of the server service in the real app. The service is an
+ * export of the built entry file. The file runs already, so `require` returns
+ * the module that the app uses.
  */
+export const inService = <Name extends Exclude<keyof LocalServers, 'hostTools'>>(
+  app: ElectronApplication,
+  name: Name,
+  ...args: Parameters<LocalServers[Name]>
+): Promise<Awaited<ReturnType<LocalServers[Name]>>> =>
+  app.evaluate(
+    ({ app }, input) => {
+      const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
+      const { localServers } = load('./out/main/index.js') as Entry
+      return (localServers[input.name as 'read'] as (...args: unknown[]) => unknown)(...input.args)
+    },
+    { name, args }
+  ) as Promise<Awaited<ReturnType<LocalServers[Name]>>>
+
+/** Calls a tool of the agent, for example `server_create`, and returns its text. */
+export const agentTool = (app: ElectronApplication, name: string, args: Record<string, unknown>): Promise<{ failed: boolean; text: string }> =>
+  app.evaluate(
+    async ({ app }, input) => {
+      const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
+      const { localServers } = load('./out/main/index.js') as Entry
+      const { isError, content } = await localServers.hostTools.find((tool) => tool.name === input.name)!.handler(input.args)
+      return { failed: isError === true, text: (content[0] as { text: string }).text }
+    },
+    { name, args }
+  )
+
+/** The tools that a program adds with a plain name, each one with a schema that accepts every object. */
+export const toolsIn = (code: string) =>
+  [...code.matchAll(/ultra\.addTool\('([^']+)'/g)].map(([, name]) => ({ name: name!, description: 'A test tool.', inputSchema: { type: 'object' } as Record<string, unknown>, readOnly: false }))
+
+export async function createServer(app: ElectronApplication, name: string, code: string, tools = toolsIn(code)): Promise<string> {
+  const { failed, text } = await agentTool(app, 'server_create', { name, description: 'A test server.', tools, code })
+  if (failed) throw new Error(text)
+  return (JSON.parse(text) as { id: string }).id
+}
+
+/**
+ * Puts code into the files of a stored server that `server_create` refuses, for example with an `import()`. The refusal
+ * is a help for the agent and not a protection, so the tests of the protections go around it. Approve the server after it.
+ */
+export async function storeCode(userDataDir: string, id: string, code: string): Promise<void> {
+  const folder = join(userDataDir, 'servers', id)
+  const manifest = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8')) as Record<string, unknown>
+  const codeHash = createHash('sha256').update(code).digest('hex')
+  await writeFile(join(folder, `code-${codeHash}.js`), code)
+  await writeFile(join(folder, 'manifest.json'), JSON.stringify({ ...manifest, codeHash }))
+}
+
+/** Answers Allow for a server as it is now. No screen does it yet, so the test calls the function that the screen will call. */
+export async function approve(app: ElectronApplication, id: string, upstreamUrls: Record<string, string> = {}) {
+  const server = await inService(app, 'read', id)
+  if (!server.ok) throw new Error(server.error.kind)
+  const approved = await inService(app, 'approve', id, { version: server.value.version, upstreamUrls })
+  if (!approved.ok) throw new Error(approved.error.kind)
+  return approved.value
+}
+
+export type Called = { ok: true; value: unknown } | { ok: false; message: string }
+
+/** Drives local servers in the way of the app: the agent stores a server, the user approves it, and the service runs it. */
 export const serversOf = (app: ElectronApplication) => ({
-  start: (id: string, code: string) =>
-    app.evaluate(
-      async ({ app }, input) => {
-        await app.whenReady()
-        const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
-        return (load('./out/main/index.js') as Entry).servers.start(input.id, input.code)
-      },
-      { id, code }
-    ),
-  call: (id: string, tool: string, args: Record<string, unknown> = {}) =>
-    app.evaluate(
-      ({ app }, input) => {
-        const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
-        return (load('./out/main/index.js') as Entry).servers.call(input.id, input.tool, input.args)
-      },
-      { id, tool, args }
-    )
+  async start(name: string, code: string): Promise<{ ok: true } | { ok: false; message: string }> {
+    const server = await approve(app, await createServer(app, name, code))
+    return 'reason' in server ? { ok: false, message: server.reason } : { ok: true }
+  },
+  /** Parses the answer in the test process. The app must not do that. */
+  async call(id: string, tool: string, args: Readonly<Record<string, unknown>> = {}): Promise<Called> {
+    const server = await inService(app, 'read', id)
+    if (!server.ok) return { ok: false, message: server.error.kind }
+    const result = await inService(app, 'callTool', id, { tool, args: JSON.stringify(args), version: server.value.version })
+    return result.ok ? { ok: true, value: JSON.parse(result.json) as unknown } : result
+  }
 })
+
+/** Collects what the app window hears about the servers. A question to the service would start an approved server. */
+export async function eventsIn(window: Page): Promise<() => Promise<LocalServerEvent[]>> {
+  await window.evaluate(() => {
+    const events: unknown[] = []
+    self.ultra.localServers.onEvent((event) => events.push(event))
+    Object.assign(self, { serverEvents: events })
+  })
+  return () => window.evaluate(() => (self as unknown as { serverEvents: LocalServerEvent[] }).serverEvents)
+}
 
 /** The hidden windows of the servers, as the main process sees them. */
 export const serverWindows = (app: ElectronApplication) =>
@@ -53,15 +122,19 @@ export const inServerPage = (app: ElectronApplication, script: string): Promise<
     script
   )
 
-/** Ends the app when its processes hold more than 2 GB, and after 60 seconds, so a broken protection does not take the memory of the machine. */
-export function limitAppMemory(app: ElectronApplication): void {
+/**
+ * Ends the app when its main process holds more than 2 GB or all of its processes hold more than `allMb`, and after 60
+ * seconds, so a broken protection does not take the memory of the machine.
+ */
+export function limitAppMemory(app: ElectronApplication, allMb = 2048): void {
   const main = app.process()
   const began = Date.now()
   const timer = setInterval(() => {
     const processes = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
     const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, parent]) => pid === main.pid || parent === main.pid)
     const mb = ofApp.reduce((sum, [, , kb]) => sum + kb! / 1024, 0)
-    if (mb > 2048 || Date.now() - began > 60_000) main.kill('SIGKILL')
+    const mainMb = (ofApp.find(([pid]) => pid === main.pid)?.[2] ?? 0) / 1024
+    if (mainMb > 2048 || mb > allMb || Date.now() - began > 60_000) main.kill('SIGKILL')
   }, 200)
   main.once('exit', () => clearInterval(timer))
 }

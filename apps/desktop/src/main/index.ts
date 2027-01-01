@@ -25,6 +25,14 @@ if (userDataDir) {
   app.setPath('userData', userDataDir)
 }
 
+// The lock belongs to the user data folder. Two apps on one folder would each write the files of it from their own copy
+// in memory, and data that one of them reported as stored would be gone.
+const isOnlyApp = app.requestSingleInstanceLock()
+if (!isOnlyApp) {
+  console.log('Ultra Desktop already runs with this user data folder.')
+  app.quit()
+}
+
 keepSystemKeychain(app.commandLine, process.env)
 
 protocol.registerSchemesAsPrivileged([ARTIFACT_SCHEME, SERVER_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true } })))
@@ -38,15 +46,13 @@ const devServerUrl = process.env.ELECTRON_RENDERER_URL
 blockNameResolution(app.commandLine, devServerUrl && new URL(devServerUrl).origin)
 const appUrl = devServerUrl ?? pathToFileURL(fileURLToPath(new URL('../renderer/index.html', import.meta.url))).href
 
-// Nothing in the app starts a local server yet. The e2e tests reach the runtime
-// through this export. No page can.
-export const servers = createServerRuntime()
-
-// No screen approves a local server yet. The e2e tests do it through this
-// export, which exists as soon as the app window does.
+// No screen approves a local server yet, and nothing calls its tools. The e2e
+// tests do it through this export, which exists as soon as the app window does.
+// No page reaches it.
 export let localServers: ServerService
 
-function createMainWindow(): void {
+/** Resolves when the window shows the app, or cannot. */
+function createMainWindow(): Promise<void> {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -61,10 +67,15 @@ function createMainWindow(): void {
   lockDownWebContents(window.webContents, appUrl)
   // The app stays open while any window exists, and a local server runs in a hidden one.
   window.once('closed', () => app.quit())
-  void window.loadURL(appUrl)
+  app.on('second-instance', () => {
+    if (window.isDestroyed()) return
+    if (window.isMinimized()) window.restore()
+    window.show()
+  })
+  return window.loadURL(appUrl).catch((error: unknown) => log.warn(`the app window did not load: ${String(error)}`))
 }
 
-void app.whenReady().then(async () => {
+async function startApp(): Promise<void> {
   const userData = app.getPath('userData')
   await lockDownSession(session.defaultSession, devServerUrl && new URL(devServerUrl).origin)
   const gateway = createMcpGateway({
@@ -84,7 +95,13 @@ void app.whenReady().then(async () => {
     onAgentChange: ({ action, manifest }) =>
       chat.addItem({ kind: 'artifact', id: chat.nextId('artifact'), artifactId: manifest.id, title: manifest.title, action })
   })
-  localServers = createServerService({ store: { userDataDir: userData }, gateway })
+  localServers = createServerService({
+    store: { userDataDir: userData },
+    gateway,
+    runtime: createServerRuntime(),
+    emit: (event) => broadcast(IpcChannel.localServersEvent, event),
+    log
+  })
   const chat = createChatService({
     gateway,
     hostTools: [...artifacts.hostTools, ...localServers.hostTools],
@@ -95,16 +112,23 @@ void app.whenReady().then(async () => {
     emit: (event) => broadcast(IpcChannel.chatEvent, event)
   })
   registerIpc({ gateway, chat, artifacts, env: process.env })
-  createMainWindow()
+  // The processes of the servers would slow down the window, and the window hears how each start ends.
+  void createMainWindow()
+    .then(() => localServers.startAll())
+    .catch((error: unknown) => log.warn(`the local servers did not start: ${String(error)}`))
 
   // The agent is a child process tree. It must not outlive the app.
   let agentStopped = false
   app.on('before-quit', (event) => {
     if (agentStopped) return
     event.preventDefault()
+    // Each `set` of a program reported its end after the write, so nothing here waits for the disk.
+    localServers.close()
     void chat.reset().finally(() => {
       agentStopped = true
       app.quit()
     })
   })
-})
+}
+
+if (isOnlyApp) void app.whenReady().then(startApp)

@@ -33,6 +33,9 @@ const api: UltraApi = {
     remove: (id) => ipcRenderer.invoke(IpcChannel.artifactsRemove, id),
     callTool: (id, connector, tool, args) => ipcRenderer.invoke(IpcChannel.artifactsCallTool, id, connector, tool, args),
     onEvent: (listener) => subscribe(IpcChannel.artifactsEvent, listener)
+  },
+  localServers: {
+    onEvent: (listener) => subscribe(IpcChannel.localServersEvent, listener)
   }
 }
 

@@ -1,5 +1,6 @@
 import type { ArtifactEvent, ArtifactListEntry, ArtifactToolResult, OpenArtifactResult, ToolApproval } from './artifacts'
 import type { ApprovalDecision, ChatEvent, ChatState } from './chat'
+import type { LocalServerEvent } from './local-servers'
 
 export type ClaudeStatus = 'not-installed' | 'logged-out' | 'ready'
 
@@ -39,12 +40,17 @@ export interface ArtifactsApi {
   onEvent(listener: (event: ArtifactEvent) => void): () => void
 }
 
+export interface LocalServersApi {
+  onEvent(listener: (event: LocalServerEvent) => void): () => void
+}
+
 export interface UltraApi {
   checkClaudeStatus(): Promise<ClaudeStatus>
   copyText(text: string): Promise<void>
   readonly connectors: ConnectorsApi
   readonly chat: ChatApi
   readonly artifacts: ArtifactsApi
+  readonly localServers: LocalServersApi
 }
 
 export const IpcChannel = {
@@ -67,7 +73,8 @@ export const IpcChannel = {
   artifactsApprove: 'artifacts:approve',
   artifactsRemove: 'artifacts:remove',
   artifactsCallTool: 'artifacts:call-tool',
-  artifactsEvent: 'artifacts:event'
+  artifactsEvent: 'artifacts:event',
+  localServersEvent: 'local-servers:event'
 } as const
 
 declare global {

@@ -147,7 +147,7 @@ test.describe('with the AI account ready', () => {
       { type: 'callTool', server: 'ultra', tool: 'server_create', arguments: server },
       {
         type: 'say',
-        text: 'I stored the local server **Reading list** with one tool, `list_books`. It needs your approval before it runs. This version of the app cannot ask you for it or run a local server yet, so the tool does not work now.'
+        text: 'I stored the local server **Reading list** with one tool, `list_books`. It runs only after your approval. This version of the app has no screen for the approval yet, so the tool does not work now.'
       },
       { type: 'end' }
     ])

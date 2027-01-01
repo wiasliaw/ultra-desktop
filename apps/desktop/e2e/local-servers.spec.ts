@@ -1,27 +1,12 @@
-import type { ElectronApplication } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { addConnector, approveAuthorizationInBrowser, expect, noteTools, readyClaude, send, test } from './fixtures'
-import { processRuns } from './server-helpers'
+import { approve, processRuns, serversOf } from './server-helpers'
 
 type Entry = typeof import('../src/main/index')
 
 test.use({ claude: readyClaude })
-
-/** Answers Allow for a server as it is now. No screen does it yet, so the test calls the function that the screen will call. */
-const approve = (app: ElectronApplication, id: string, upstreamUrls: Record<string, string>) =>
-  app.evaluate(
-    async ({ app }, input) => {
-      const load = process.getBuiltinModule('node:module').createRequire(`${app.getAppPath()}/`)
-      const { localServers } = load('./out/main/index.js') as Entry
-      const server = await localServers.read(input.id)
-      if (!server.ok) return server.error.kind
-      const approved = await localServers.approve(input.id, { version: server.value.version, upstreamUrls: input.upstreamUrls })
-      return approved.ok ? approved.value.state : approved.error.kind
-    },
-    { id, upstreamUrls }
-  )
 
 test('the agent stores a local server, corrects a refused one, and an update keeps or ends the approval by the rule', async ({
   electronApp,
@@ -80,17 +65,20 @@ test('the agent stores a local server, corrects a refused one, and an update kee
   expect(await files()).toEqual(['code-<hash>.js', 'manifest.json', 'storage.json'])
   expect(await manifest()).toMatchObject({ id, name: 'Notes', tools: [count], upstream: server.upstream })
 
-  expect(await approve(electronApp, id, { notes: notes.mcpUrl })).toBe('approved')
+  expect(await approve(electronApp, id, { notes: notes.mcpUrl })).toMatchObject({ state: 'running' })
+  expect(await serversOf(electronApp).call(id, 'count_notes')).toEqual({ ok: true, value: 0 })
 
   await send(window, 'Fix the count')
   await expect(conversation.getByText('Changed the code.')).toBeVisible()
-  expect(JSON.parse((await answers())[2]!)).toMatchObject({ id, result: 'updated', state: 'approved' })
+  expect(JSON.parse((await answers())[2]!)).toMatchObject({ id, result: 'updated', state: 'running', note: expect.stringMatching(/^Stored\. The approval of the user still counts, and the server runs\./) })
   expect(await files()).toEqual(['approval.json', 'code-<hash>.js', 'manifest.json', 'snapshot.json', 'storage.json'])
   expect(await readFile(join(userDataDir, 'servers', id, `code-${(await manifest()).codeHash}.js`), 'utf8')).toBe(`ultra.addTool('count_notes', () => 1)`)
+  expect(await serversOf(electronApp).call(id, 'count_notes')).toEqual({ ok: true, value: 1 })
 
   await send(window, 'Let it create notes too')
   await expect(conversation.getByText('Changed the reach.')).toBeVisible()
   expect(JSON.parse((await answers())[3]!)).toMatchObject({ id, result: 'updated', state: 'needs-approval' })
+  expect(await serversOf(electronApp).call(id, 'count_notes')).toEqual({ ok: false, message: 'The user did not approve this server yet.' })
   expect(await files()).toEqual(['code-<hash>.js', 'manifest.json', 'snapshot.json', 'storage.json'])
   // The app only read the tool list of the connector. It called no tool.
   expect(notes.calls).toEqual([])

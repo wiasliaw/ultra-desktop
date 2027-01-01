@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_CODE_BYTES } from './server-code'
 import { createServerService, type ServerService } from './server-service'
+import { createFakeServerRuntime } from './testing/fake-server-runtime'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -42,7 +43,8 @@ const gateway = {
     await beforeToolList()
     const tools = toolsByUrl.get(connectors.find((connector) => connector.id === id)?.url ?? '')
     return tools ? { ok: true as const, value: tools } : { ok: false as const, error: { kind: 'needs_reauth' as const, message: '' } }
-  }
+  },
+  onChange: () => () => undefined
 } as unknown as McpGateway
 
 // The user data folder sits four levels inside a folder that belongs to this
@@ -57,7 +59,7 @@ beforeEach(async () => {
   connectors = [{ id: 'notes', name: 'Notes', url: URL_A, state: 'connected' }]
   toolsByUrl = new Map([[URL_A, [readOnlyTool('list_notes'), readOnlyTool('search_notes'), { name: 'create_note', inputSchema: { type: 'object' } }]]])
   beforeToolList = async () => undefined
-  service = createServerService({ store: { userDataDir }, gateway })
+  service = createServerService({ store: { userDataDir }, gateway, runtime: createFakeServerRuntime(), emit: () => undefined, log: console })
 })
 
 afterEach(async () => {
@@ -94,7 +96,7 @@ async function read(id: string) {
 async function approve(id: string): Promise<void> {
   const { version } = await read(id)
   const upstreamUrls = Object.fromEntries(connectors.map((connector) => [connector.id, connector.url]))
-  expect(await service.approve(id, { version, upstreamUrls })).toMatchObject({ ok: true, value: { state: 'approved' } })
+  expect(await service.approve(id, { version, upstreamUrls })).toMatchObject({ ok: true, value: { state: 'running' } })
 }
 
 async function createApproved(changes: Partial<typeof definition> = {}): Promise<string> {
@@ -109,7 +111,7 @@ async function filesOf(id: string): Promise<Record<string, string>> {
 }
 
 describe('server_create', () => {
-  it('stores the server and says that it needs approval and cannot run', async () => {
+  it('stores the server and says that it needs approval and does not run', async () => {
     const created = await succeed('server_create', { ...definition, upstream: [listNotes] })
 
     expect(created).toMatchObject({ id: 'counter', result: 'created', state: 'needs-approval' })
@@ -172,7 +174,7 @@ describe('the id of a connector that a server declares', () => {
     connectors = []
 
     expect(await create({ name: 'Notes' })).toBe('notes-2')
-    expect((await read(id)).state).toBe('approved')
+    expect((await read(id)).state).toBe('running')
   })
 
   it.each([
@@ -284,7 +286,7 @@ describe('server_update', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-01T00:00:00Z') })
     const id = await create({ upstream: [listNotes] })
     const before = await read(id)
-    await writeFile(folder(id, 'storage.json'), '{"count":1}')
+    await writeFile(folder(id, 'storage.json'), '{"count":"1"}')
     vi.setSystemTime(new Date('2026-01-02T00:00:00Z'))
 
     expect(await update(id, { code: `ultra.addTool('add', () => 2)` })).toMatchObject({ id, result: 'updated', state: 'needs-approval' })
@@ -293,29 +295,29 @@ describe('server_update', () => {
     expect(after.code).toBe(`ultra.addTool('add', () => 2)`)
     expect(after.version).not.toBe(before.version)
     expect(after.manifest).toEqual({ ...before.manifest, codeHash: after.manifest.codeHash, updatedAt: '2026-01-02T00:00:00.000Z' })
-    expect(await filesOf(id)).toMatchObject({ 'storage.json': '{"count":1}', 'snapshot.json': '{"count":1}' })
+    expect(await filesOf(id)).toMatchObject({ 'storage.json': '{"count":"1"}', 'snapshot.json': '{"count":"1"}' })
   })
 
   it('keeps one snapshot and one code file', async () => {
     const id = await create()
     for (const count of [1, 2]) {
-      await writeFile(folder(id, 'storage.json'), `{"count":${count}}`)
+      await writeFile(folder(id, 'storage.json'), `{"count":"${count}"}`)
       await update(id, { code: `// ${count}` })
     }
 
     const files = await filesOf(id)
     expect(Object.keys(files)).toEqual([expect.stringMatching(/^code-/), 'manifest.json', 'snapshot.json', 'storage.json'])
-    expect(files['snapshot.json']).toBe('{"count":2}')
+    expect(files['snapshot.json']).toBe('{"count":"2"}')
   })
 
   it('changes no file when the content is the same', async () => {
     const tools = [{ ...addTool, inputSchema: { properties: { by: { type: 'number' } }, type: 'object' } }]
     const id = await createApproved({ tools, upstream: [createNote] })
-    await writeFile(folder(id, 'storage.json'), '{"count":1}')
+    await writeFile(folder(id, 'storage.json'), '{"count":"1"}')
     const before = await filesOf(id)
 
-    expect(await update(id, { ...definition, tools, upstream: [createNote] })).toMatchObject({ result: 'unchanged', state: 'approved' })
-    expect(await update(id, {})).toMatchObject({ result: 'unchanged', state: 'approved' })
+    expect(await update(id, { ...definition, tools, upstream: [createNote] })).toMatchObject({ result: 'unchanged', state: 'running' })
+    expect(await update(id, {})).toMatchObject({ result: 'unchanged', state: 'running' })
 
     expect(await filesOf(id)).toEqual(before)
   })
@@ -332,7 +334,7 @@ describe('server_update', () => {
     await update(id, { code: '// new' })
 
     expect(reads.length).toBeGreaterThan(0)
-    for (const server of await Promise.all(reads)) expect(server).toMatchObject({ ok: true, value: { state: 'approved' } })
+    for (const server of await Promise.all(reads)) expect(server).toMatchObject({ ok: true, value: { state: 'running' } })
   })
 
   it('lists the local servers when the id is wrong or missing', async () => {
@@ -347,11 +349,11 @@ describe('the approval after a change by the agent', () => {
   const second = { ...addTool, name: 'reset' }
 
   it.each<[string, Partial<typeof definition>, Record<string, unknown>, string]>([
-    ['stays when only the code changes', { upstream: [listNotes] }, { code: '// new' }, 'approved'],
-    ['stays when only the name changes', {}, { name: 'Tally' }, 'approved'],
+    ['stays when only the code changes', { upstream: [listNotes] }, { code: '// new' }, 'running'],
+    ['stays when only the name changes', {}, { name: 'Tally' }, 'running'],
     // An accepted cost of the rule. See decision 5 in docs/decisions/local-server.md.
-    ['stays when a tool changes its mark from "changes data" to "read-only"', {}, { tools: [{ ...addTool, readOnly: true }] }, 'approved'],
-    ['stays when the server can do less', { tools: [addTool, second], upstream: [listNotes, createNote] }, { tools: [addTool], upstream: [listNotes] }, 'approved'],
+    ['stays when a tool changes its mark from "changes data" to "read-only"', {}, { tools: [{ ...addTool, readOnly: true }] }, 'running'],
+    ['stays when the server can do less', { tools: [addTool, second], upstream: [listNotes, createNote] }, { tools: [addTool], upstream: [listNotes] }, 'running'],
     ['ends when a tool is new', {}, { tools: [addTool, second] }, 'needs-approval'],
     ['ends when an upstream tool is new, also one that only reads', { upstream: [listNotes] }, { upstream: [listNotes, searchNotes] }, 'needs-approval'],
     ['ends at each change while the server declares an upstream tool that writes', { upstream: [createNote] }, { description: 'Counts more.' }, 'needs-approval']
@@ -400,9 +402,9 @@ describe('the approval record', () => {
     connectors = [{ ...connectors[0]!, url: URL_B }]
     expect((await read(id)).state).toBe('needs-approval')
     connectors = []
-    expect((await read(id)).state).toBe('approved')
+    expect((await read(id)).state).toBe('running')
     connectors = [{ id: 'notes', name: 'Notes', url: URL_A, state: 'connected' }]
-    expect((await read(id)).state).toBe('approved')
+    expect((await read(id)).state).toBe('running')
   })
 
   it('takes an answer only for the present version, with a URL for each connector', async () => {
@@ -413,6 +415,25 @@ describe('the approval record', () => {
     await update(id, { code: '// new' })
     expect(await service.approve(id, seen)).toEqual({ ok: false, error: { kind: 'changed' } })
     expect((await read(id)).state).toBe('needs-approval')
+  })
+
+  it('takes no answer for a connector whose id is a name of each object, when the screen showed no URL for it', async () => {
+    connectors = [{ id: 'constructor', name: 'Constructor', url: URL_A, state: 'connected' }]
+    const id = await create({ upstream: [{ connector: 'constructor', tool: 'list_notes' }] })
+    const { version } = await read(id)
+    const notSeen = { ok: false, error: { kind: 'url-not-seen', connectors: ['constructor'] } }
+
+    expect(await service.approve(id, { version, upstreamUrls: {} })).toEqual(notSeen)
+    expect(await service.approve(id, { version, upstreamUrls: { constructor: undefined } as unknown as Record<string, string> })).toEqual(notSeen)
+    expect(await service.approve(id, { version, upstreamUrls: { constructor: '' } })).toEqual(notSeen)
+    expect(await readdir(folder(id))).not.toContain('approval.json')
+    // Without the connector, only the approval decides.
+    connectors = []
+    expect((await read(id)).state).toBe('needs-approval')
+
+    connectors = [{ id: 'constructor', name: 'Constructor', url: URL_A, state: 'connected' }]
+    expect(await service.approve(id, { version, upstreamUrls: { constructor: URL_A } })).toMatchObject({ ok: true, value: { state: 'running' } })
+    expect((await read(id)).state).toBe('running')
   })
 
   const resetTool = { ...addTool, name: 'reset' }
@@ -468,7 +489,7 @@ describe('the approval record', () => {
     const id = await create()
     const { version } = await read(id)
     const approval = { version, upstreamUrls: {}, approvedAt: new Date().toISOString() }
-    const attempts = [{ approval }, { state: 'approved' }, approval, { name: 'approval.json' }, { code: '// new' }, { tools: [{ ...addTool, name: 'approve' }] }]
+    const attempts = [{ approval }, { state: 'running' }, approval, { name: 'approval.json' }, { code: '// new' }, { tools: [{ ...addTool, name: 'approve' }] }]
 
     for (const { name } of service.hostTools) {
       for (const attempt of attempts) {
@@ -502,9 +523,9 @@ describe('an app that dies during a write', () => {
 
   // The renames of an update: snapshot, code, manifest, approval.
   it.each([
-    { step: 'the snapshot', dies: 1, change: { code: '// new' }, version: 'old', state: 'approved' },
-    { step: 'the code', dies: 2, change: { code: '// new' }, version: 'old', state: 'approved' },
-    { step: 'the manifest', dies: 3, change: { code: '// new' }, version: 'old', state: 'approved' },
+    { step: 'the snapshot', dies: 1, change: { code: '// new' }, version: 'old', state: 'running' },
+    { step: 'the code', dies: 2, change: { code: '// new' }, version: 'old', state: 'running' },
+    { step: 'the manifest', dies: 3, change: { code: '// new' }, version: 'old', state: 'running' },
     { step: 'the kept approval', dies: 4, change: { code: '// new' }, version: 'new', state: 'needs-approval' },
     { step: 'the manifest, when the approval ends', dies: 3, change: { code: '// new', upstream: [searchNotes] }, version: 'old', state: 'needs-approval' }
   ])('leaves a complete server at $step, and the same update then completes', async ({ dies, change, version, state }) => {
