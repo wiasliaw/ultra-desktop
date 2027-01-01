@@ -351,7 +351,7 @@ describe('the approval after a change by the agent', () => {
   it.each<[string, Partial<typeof definition>, Record<string, unknown>, string]>([
     ['stays when only the code changes', { upstream: [listNotes] }, { code: '// new' }, 'running'],
     ['stays when only the name changes', {}, { name: 'Tally' }, 'running'],
-    // An accepted cost of the rule. See decision 5 in docs/decisions/local-server.md.
+    // An accepted cost of the rule. See decision 5 in devdoc/decisions/local-server.md.
     ['stays when a tool changes its mark from "changes data" to "read-only"', {}, { tools: [{ ...addTool, readOnly: true }] }, 'running'],
     ['stays when the server can do less', { tools: [addTool, second], upstream: [listNotes, createNote] }, { tools: [addTool], upstream: [listNotes] }, 'running'],
     ['ends when a tool is new', {}, { tools: [addTool, second] }, 'needs-approval'],

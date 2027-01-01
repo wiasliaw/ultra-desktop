@@ -1,6 +1,6 @@
 # The local server
 
-Date: 2026-12-24. Status: decided by the product owner. A prototype in the real app answered the open point of decision 1: a hidden sandboxed frame is feasible. The result is in `docs/decisions/server-runtime.md`.
+Date: 2026-12-24. Status: decided by the product owner. A prototype in the real app answered the open point of decision 1: a hidden sandboxed frame is feasible. The result is in `devdoc/decisions/server-runtime.md`.
 
 Read this document before you change how a local server runs, what it can reach, or when the app asks the user about it. Each decision lists the options that lost and the reason, so that you can judge a new case without the planning conversation.
 
@@ -8,7 +8,7 @@ Read this document before you change how a local server runs, what it can reach,
 
 A local server is one JavaScript file and one manifest. The agent writes both. The server provides tools and no UI. The app stores the server, asks the user to approve it, runs it inside the app, and lists it under **Connectors** with a **Local** mark. The agent and the artifacts call its tools in the same way as the tools of a remote connector.
 
-The UI is still the sandboxed HTML artifact of `docs/decisions/artifact-form.md`. A complete small tool is two objects: a local server that holds the data and the logic, and an artifact that shows them.
+The UI is still the sandboxed HTML artifact of `devdoc/decisions/artifact-form.md`. A complete small tool is two objects: a local server that holds the data and the logic, and an artifact that shows them.
 
 The product owner gave the purpose on 2026-12-24: an artifact must be more than a page to look at. A person who finds a task tedious asks the agent for a tool, and then uses that tool in the app.
 

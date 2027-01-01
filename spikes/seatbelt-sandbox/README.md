@@ -1,6 +1,6 @@
 # Seatbelt sandbox spike
 
-This script measures what a Node.js process can do under macOS Seatbelt (`sandbox-exec`) with a deny-default profile. It is not product code. The results and their meaning are in [`docs/decisions/local-server.md`](../../docs/decisions/local-server.md).
+This script measures what a Node.js process can do under macOS Seatbelt (`sandbox-exec`) with a deny-default profile. It is not product code. The results and their meaning are in [`devdoc/decisions/local-server.md`](../../devdoc/decisions/local-server.md).
 
 ## Requirements
 

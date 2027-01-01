@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "test": "vitest run --dir src",
     "typecheck": "tsc -p .",
-    "screenshots": "SCREENSHOT_DIR=../../docs/screenshots pnpm test:e2e e2e/screenshots.spec.ts",
+    "screenshots": "SCREENSHOT_DIR=../../devdoc/screenshots pnpm test:e2e e2e/screenshots.spec.ts",
     "acceptance": "node node_modules/electron/install.js && electron-vite build && node acceptance/run.ts",
     "test:e2e": "node node_modules/electron/install.js && electron-vite build && electron-vite build -c e2e/harness/electron.vite.config.ts --ignoreConfigWarning && playwright test"
   },

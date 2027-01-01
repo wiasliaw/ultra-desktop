@@ -1,5 +1,5 @@
 // Measures the start time and the memory of a local server in the real app.
-// docs/decisions/server-runtime.md says how to run it. Prints one line of JSON.
+// devdoc/decisions/server-runtime.md says how to run it. Prints one line of JSON.
 const { app, BrowserWindow, session } = require('electron')
 const { spawnSync } = require('node:child_process')
 const servers = require('../../../apps/desktop/e2e/harness/local-servers.cjs')

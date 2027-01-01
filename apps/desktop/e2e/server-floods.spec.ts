@@ -6,7 +6,7 @@ import { agentTool, approve, COUNTER_SERVER, createServer, eventsIn, inServerPag
 
 // A program that sends messages to the main process in a loop fills the queue
 // there faster than the main process works through it. The time limit of a call
-// is then late, and the app window stops. docs/decisions/server-runtime.md has
+// is then late, and the app window stops. devdoc/decisions/server-runtime.md has
 // the loops that did this and the memory that each one took.
 test.use({ claude: readyClaude })
 

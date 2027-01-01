@@ -1,6 +1,6 @@
 # The runtime of a local server
 
-Date: 2026-12-25. Status: answered by a prototype in the real app. This document closes the open point of decision 1 in `docs/decisions/local-server.md`.
+Date: 2026-12-25. Status: answered by a prototype in the real app. This document closes the open point of decision 1 in `devdoc/decisions/local-server.md`.
 
 ## Conclusion
 
@@ -8,7 +8,7 @@ Date: 2026-12-25. Status: answered by a prototype in the real app. This document
 
 This is the second answer. The first form ran the program in the page of the hidden window, and it failed the independent review. "What the review changed" says why.
 
-**Update of 2026-12-28.** The app now starts approved servers and gives them storage. `docs/decisions/server-service.md` has the states, the storage, the present limits and new measurements. This document still describes the sandbox. The sections that changed say so, and the measurements here are from the time before that work.
+**Update of 2026-12-28.** The app now starts approved servers and gives them storage. `devdoc/decisions/server-service.md` has the states, the storage, the present limits and new measurements. This document still describes the sandbox. The sections that changed say so, and the measurements here are from the time before that work.
 
 ## The chosen form
 
@@ -233,13 +233,13 @@ pnpm test:e2e e2e/server-floods.spec.ts
 
 # Start time and memory
 ULTRA_USER_DATA_DIR=$(mktemp -d) node_modules/.bin/electron \
-	-r ../../docs/decisions/server-runtime/measure.cjs . -ApplePersistenceIgnoreState YES
+	-r ../../devdoc/decisions/server-runtime/measure.cjs . -ApplePersistenceIgnoreState YES
 
 # The 96 loops, from a checkout of the branch prototype/server-runtime-forms. Its README has the other forms.
-cd docs/decisions/server-runtime/floods && APP_DIR=<apps/desktop of this checkout> node run.mjs app
+cd devdoc/decisions/server-runtime/floods && APP_DIR=<apps/desktop of this checkout> node run.mjs app
 ```
 
-The raw results are in `docs/decisions/server-runtime/results/`:
+The raw results are in `devdoc/decisions/server-runtime/results/`:
 
 | File | What it holds |
 |---|---|

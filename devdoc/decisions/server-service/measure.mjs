@@ -1,5 +1,5 @@
 // Measures how 10 local servers change the start and the quit of the app, and
-// how long a change of the storage takes. docs/decisions/server-service.md says
+// how long a change of the storage takes. devdoc/decisions/server-service.md says
 // how to run it. Each start of the app gets its own temporary home and data.
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
