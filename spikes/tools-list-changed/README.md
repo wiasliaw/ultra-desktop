@@ -1,6 +1,6 @@
 # Tool list change spike
 
-This script measures whether Claude Code reads the tool list of an MCP server again after the server sends `notifications/tools/list_changed`. It is not product code. It is not part of the pnpm workspace and has its own `package.json` and lockfile. The results and their meaning are in [`docs/decisions/connector-in-session.md`](../../docs/decisions/connector-in-session.md).
+This script measures whether Claude Code reads the tool list of an MCP server again after the server sends `notifications/tools/list_changed`. It is not product code. It is not part of the pnpm workspace and has its own `package.json` and lockfile. The results and their meaning are in [`devdoc/decisions/connector-in-session.md`](../../devdoc/decisions/connector-in-session.md).
 
 ## Requirements
 

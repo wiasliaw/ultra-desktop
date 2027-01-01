@@ -343,7 +343,7 @@ Build once from the repo root with `pnpm build`. Each command opens windows.
 
 ```
 # Start, quit and storage times. Prints one line of JSON for each start of the app.
-node docs/decisions/server-service/measure.mjs
+node devdoc/decisions/server-service/measure.mjs
 
 # The loops and the answers, with the memory of the main process. Run nothing else at the same time.
 cd apps/desktop && pnpm test:e2e e2e/server-floods.spec.ts
@@ -351,7 +351,7 @@ cd apps/desktop && pnpm test:e2e e2e/server-floods.spec.ts
 
 `server-runtime.md` has the command for the start time and the memory of one server.
 
-| File in `docs/decisions/server-service/results/` | What it holds |
+| File in `devdoc/decisions/server-service/results/` | What it holds |
 |---|---|
 | `start-and-quit.jsonl` | Start and quit with 0 and 10 servers, and the changes of the storage |
 | `start-and-quit-with-lock.jsonl` | The same as the first one, measured by the review with the lock for one app |

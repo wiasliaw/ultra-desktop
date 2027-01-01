@@ -1,4 +1,4 @@
-// The limits of one local server. docs/decisions/server-service.md has the
+// The limits of one local server. devdoc/decisions/server-service.md has the
 // reason for each number. A length counts characters, because that costs
 // nothing to check, also in the page of the server.
 
