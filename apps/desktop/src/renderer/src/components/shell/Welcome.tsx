@@ -6,7 +6,7 @@ export function Welcome({ hasConnectors }: { hasConnectors: boolean }) {
         <p className="text-sm leading-6 text-muted-foreground">
           {hasConnectors
             ? 'Ask for a tool that reads and writes the data in your connectors.'
-            : 'Connect an MCP server in the sidebar. Then ask for a tool that reads and writes its data.'}
+            : 'Connect an MCP server on the Connectors page. Then ask for a tool that reads and writes its data.'}
         </p>
       </div>
     </div>

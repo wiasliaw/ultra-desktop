@@ -48,7 +48,7 @@ test('the agent stores a local server, corrects a refused one, and an update kee
     { type: 'say', text: 'Changed the reach.' },
     { type: 'end' }
   ])
-  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const conversation = window.getByRole('log', { name: 'Messages' })
   const answers = async () =>
     (await agent.log()).flatMap((entry) => (entry.type === 'callTool' && 'result' in entry ? [(entry.result as { content: { text: string }[] }).content[0]!.text] : []))
   const files = async () => (await readdir(join(userDataDir, 'servers', id))).map((name) => name.replace(/[0-9a-f]{64}/, '<hash>')).sort()

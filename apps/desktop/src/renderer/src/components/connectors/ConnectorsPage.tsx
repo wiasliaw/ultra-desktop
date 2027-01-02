@@ -1,7 +1,7 @@
 import { LoaderCircle, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { IconButton } from '@/components/shell/IconButton'
-import { SidebarEmpty, SidebarSection } from '@/components/shell/Sidebar'
+import { Page, PageEmpty } from '@/components/shell/Page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -151,29 +151,33 @@ function ConnectorRow({ connector }: { connector: ConnectorView }) {
   )
 }
 
-export function ConnectorsSection({ connectors }: { connectors: readonly ConnectorView[] }) {
+export function ConnectorsPage({ connectors }: { connectors: readonly ConnectorView[] }) {
   const [adding, setAdding] = useState(false)
   return (
-    <SidebarSection
+    <Page
       title="Connectors"
+      description="Remote MCP servers that you added."
       action={
         !adding && (
-          <IconButton label="Add connector" side="right" onClick={() => setAdding(true)}>
+          <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
             <Plus />
-          </IconButton>
+            Add connector
+          </Button>
         )
       }
     >
-      {adding && <AddConnectorForm onDone={() => setAdding(false)} />}
-      {connectors.length === 0 ? (
-        !adding && <SidebarEmpty>Add a remote MCP server by its URL.</SidebarEmpty>
-      ) : (
-        <ul aria-label="Connectors" className="flex flex-col gap-px">
-          {connectors.map((connector) => (
-            <ConnectorRow key={connector.id} connector={connector} />
-          ))}
-        </ul>
-      )}
-    </SidebarSection>
+      <div className="mt-4 max-w-[300px]">
+        {adding && <AddConnectorForm onDone={() => setAdding(false)} />}
+        {connectors.length === 0 ? (
+          !adding && <PageEmpty>Add a remote MCP server by its URL.</PageEmpty>
+        ) : (
+          <ul aria-label="Connectors" className="flex flex-col gap-px">
+            {connectors.map((connector) => (
+              <ConnectorRow key={connector.id} connector={connector} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </Page>
   )
 }

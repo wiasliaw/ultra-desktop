@@ -174,6 +174,13 @@
   font-weight: 600;
 }
 
+/* An artifact frame runs in a process of its own. Near a column border and
+   during its drag, the frame would take the pointer events from the border. */
+body:has([data-separator='hover'], [data-separator='active']) iframe,
+[data-group][data-resizing] iframe {
+  pointer-events: none;
+}
+
 /* Calls that follow each other read as one block of activity. */
 [data-tool-row] + [data-tool-row] {
   margin-top: -0.5rem;

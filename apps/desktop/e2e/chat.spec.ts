@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { addConnector, approveAuthorizationInBrowser, expect, leaveAuthorizationPending, noteTools, readyClaude, send, test } from './fixtures'
+import { addConnector, approveAuthorizationInBrowser, expect, leaveAuthorizationPending, noteTools, openPage, openSession, readyClaude, send, sidebarOf, test } from './fixtures'
 
 test.use({ claude: readyClaude })
 
@@ -43,7 +43,7 @@ test('two MCP servers added by URL are authorized, and the agent calls a tool on
   ])
   await send(window, 'What do I have?')
 
-  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const conversation = window.getByRole('log', { name: 'Messages' })
   await expect(conversation.getByText('You have one note and one task.')).toBeVisible()
   await expect(conversation.getByRole('group', { name: 'list_notes on Notes: Succeeded' })).toBeVisible()
   await expect(conversation.getByRole('group', { name: 'list_tasks on Tasks: Succeeded' })).toBeVisible()
@@ -89,7 +89,7 @@ test('a tool that can change data runs only after the user allows it', async ({ 
     { type: 'say', text: 'Turn three finished.' },
     { type: 'end' }
   ])
-  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const conversation = window.getByRole('log', { name: 'Messages' })
   const approval = window.getByRole('region', { name: 'Approve create_note on Notes' })
 
   await send(window, 'Create the first note')
@@ -107,7 +107,7 @@ test('a tool that can change data runs only after the user allows it', async ({ 
 
   await send(window, 'Create two more')
   await expect(approval).toContainText('"title": "Third"')
-  await approval.getByRole('button', { name: 'Allow for this chat' }).click()
+  await approval.getByRole('button', { name: 'Allow for this session' }).click()
   await expect(conversation.getByText('Turn three finished.')).toBeVisible()
   expect(notes.calls.map((call) => call.args.title)).toEqual(['Second', 'Third', 'Fourth'])
 })
@@ -120,7 +120,7 @@ test('the composer sends on Enter, keeps a line break on Shift+Enter, and Stop e
   await composer.pressSequentially('line two')
   await composer.press('Enter')
 
-  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const conversation = window.getByRole('log', { name: 'Messages' })
   await expect(conversation.getByText('line one\nline two')).toBeVisible()
   await expect(composer).toHaveValue('')
   await expect(conversation.getByText('Working on it.')).toBeVisible()
@@ -133,19 +133,19 @@ test('the composer sends on Enter, keeps a line break on Shift+Enter, and Stop e
   await expect(conversation.getByText('Second answer.')).toBeVisible()
 })
 
-test('when the agent stops, the chat says so and a restart starts a new conversation', async ({ window, agent }) => {
+test('when the agent stops, the session says so and a restart starts a new session', async ({ window, agent }) => {
   await agent.script([{ type: 'say', text: 'About to stop.' }, { type: 'exit', code: 3 }, { type: 'end' }])
   await send(window, 'Hello')
 
-  const alert = window.getByRole('log', { name: 'Conversation' }).getByRole('alert')
+  const alert = window.getByRole('log', { name: 'Messages' }).getByRole('alert')
   await expect(alert).toContainText('The agent stopped before it finished (exit code 3).')
   await expect(window.getByRole('textbox', { name: 'Message to the agent' })).toBeDisabled()
 
   await agent.script([{ type: 'say', text: 'Back again.' }, { type: 'end' }])
-  await alert.getByRole('button', { name: 'Restart conversation' }).click()
+  await alert.getByRole('button', { name: 'Restart session' }).click()
   await expect(window.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
   await send(window, 'Hello again')
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Back again.')).toBeVisible()
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Back again.')).toBeVisible()
 })
 
 test('a failed or cancelled connection keeps the URL and says what happened', async ({ electronApp, window, startMcpServer }) => {
@@ -179,7 +179,7 @@ test('a failed or cancelled connection keeps the URL and says what happened', as
   await expect(form.getByRole('alert')).toHaveText('This server is already connected.')
 })
 
-test('a connector change during a conversation asks for a new chat, and a removed connector leaves the list', async ({
+test('a connector change during a session asks for a new session, and a removed connector leaves the list', async ({
   electronApp,
   window,
   agent,
@@ -189,14 +189,17 @@ test('a connector change during a conversation asks for a new chat, and a remove
   await approveAuthorizationInBrowser(electronApp)
   await agent.script([{ type: 'say', text: 'Hi.' }, { type: 'end' }])
   await send(window, 'Hello')
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Hi.')).toBeVisible()
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Hi.')).toBeVisible()
 
   await addConnector(window, notes.mcpUrl)
-  await expect(window.getByText('Your connectors changed. Start a new chat to use them.')).toBeVisible()
-  await window.getByRole('main').getByRole('button', { name: 'New chat' }).click()
+  await expect(window.getByRole('list', { name: 'Connectors' })).toContainText('Connected')
+  await openSession(window)
+  await expect(window.getByText('Your connectors changed. Start a new session to use them.')).toBeVisible()
+  await window.getByRole('main').getByRole('button', { name: 'New session' }).click()
   await expect(window.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
   await expect(window.getByText('Your connectors changed.')).toBeHidden()
 
+  await openPage(window, 'Connectors')
   await window.getByRole('button', { name: 'Remove Notes' }).click()
   await window.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(window.getByRole('list', { name: 'Connectors' })).toHaveCount(0)
@@ -211,6 +214,7 @@ test('connectors are still connected after the app restarts', async ({ electronA
   await electronApp.close()
 
   const restarted = await (await launcher.launch()).firstWindow()
+  await openPage(restarted, 'Connectors')
   await expect(restarted.getByRole('list', { name: 'Connectors' }).getByRole('listitem')).toContainText('Connected')
   expect(notes.tokenResponses).toHaveLength(1)
 })
@@ -227,9 +231,10 @@ test('a connector that lost its authorization says so, and Reconnect restores it
   notes.failNextMcpRequests(1)
   await agent.script([{ type: 'callTool', server: 'notes', tool: 'list_notes' }, { type: 'say', text: 'I could not read Notes.' }, { type: 'end' }])
   await send(window, 'Read my notes')
-  await expect(connector).toContainText('Needs to reconnect')
-  await expect(window.getByRole('log', { name: 'Conversation' })).toContainText('I could not read Notes.')
+  await expect(window.getByRole('log', { name: 'Messages' })).toContainText('I could not read Notes.')
   expect(notes.calls).toEqual([])
+  await openPage(window, 'Connectors')
+  await expect(connector).toContainText('Needs to reconnect')
 
   notes.rejectRefresh = false
   await connector.getByRole('button', { name: 'Reconnect' }).click()
@@ -248,7 +253,7 @@ test('a server that names itself like the app gets another connector id', async 
   expect(ids[0]).not.toBe('ultra')
 })
 
-test('"Allow for this chat" covers one tool on one server and ends with the chat', async ({ electronApp, window, agent, startMcpServer }) => {
+test('"Allow for this session" covers one tool on one server and ends with the session', async ({ electronApp, window, agent, startMcpServer }) => {
   const deleteNote = { name: 'delete_note', description: 'Delete a note.', inputSchema: { type: 'object', properties: {} }, readOnly: false } as const
   const notes = await startMcpServer({ name: 'notes', title: 'Notes', tools: [...noteTools(), deleteNote] })
   const journal = await startMcpServer({ name: 'journal', title: 'Journal', tools: noteTools() })
@@ -259,7 +264,7 @@ test('"Allow for this chat" covers one tool on one server and ends with the chat
   await expect(window.getByRole('list', { name: 'Connectors' }).getByRole('listitem').filter({ hasText: 'Journal' })).toContainText('Connected')
 
   const call = (server: string, tool: string, title: string) => ({ type: 'callTool', server, tool, arguments: { title } }) as const
-  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const conversation = window.getByRole('log', { name: 'Messages' })
   const approval = (tool: string, server: string) => window.getByRole('region', { name: `Approve ${tool} on ${server}` })
 
   await agent.script([
@@ -273,7 +278,7 @@ test('"Allow for this chat" covers one tool on one server and ends with the chat
     { type: 'end' }
   ])
   await send(window, 'Create a note')
-  await approval('create_note', 'Notes').getByRole('button', { name: 'Allow for this chat' }).click()
+  await approval('create_note', 'Notes').getByRole('button', { name: 'Allow for this session' }).click()
   await expect(conversation.getByText('Turn one finished.')).toBeVisible()
 
   await send(window, 'Do more')
@@ -283,15 +288,15 @@ test('"Allow for this chat" covers one tool on one server and ends with the chat
   expect(notes.calls.map((entry) => `${entry.tool} ${String(entry.args.title)}`)).toEqual(['create_note One', 'create_note Two'])
   expect(journal.calls).toEqual([])
 
-  await agent.script([call('notes', 'create_note', 'Three'), { type: 'say', text: 'New chat finished.' }, { type: 'end' }])
-  await window.getByRole('button', { name: 'New chat' }).first().click()
+  await agent.script([call('notes', 'create_note', 'Three'), { type: 'say', text: 'New session finished.' }, { type: 'end' }])
+  await sidebarOf(window).getByRole('button', { name: 'New session', exact: true }).click()
   await send(window, 'Create one more')
   await approval('create_note', 'Notes').getByRole('button', { name: 'Deny' }).click()
-  await expect(conversation.getByText('New chat finished.')).toBeVisible()
+  await expect(conversation.getByText('New session finished.')).toBeVisible()
   expect(notes.calls).toHaveLength(2)
 })
 
-test('a server that takes the id of a removed connector gets no call and no approval from the running chat', async ({
+test('a server that takes the id of a removed connector gets no call and no approval from the running session', async ({
   electronApp,
   window,
   agent,
@@ -314,18 +319,21 @@ test('a server that takes the id of a removed connector gets no call and no appr
     { type: 'say', text: 'Turn two finished.' },
     { type: 'end' }
   ])
-  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const conversation = window.getByRole('log', { name: 'Messages' })
   await send(window, 'Create a note')
-  await window.getByRole('region', { name: 'Approve create_note on Notes' }).getByRole('button', { name: 'Allow for this chat' }).click()
+  await window.getByRole('region', { name: 'Approve create_note on Notes' }).getByRole('button', { name: 'Allow for this session' }).click()
   await expect(conversation.getByText('Turn one finished.')).toBeVisible()
 
+  await openPage(window, 'Connectors')
   await window.getByRole('button', { name: 'Remove Notes' }).click()
   await window.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(connectors).toHaveCount(0)
+  await expect(window.getByText('Add a remote MCP server by its URL.')).toBeVisible()
   await addConnector(window, second.mcpUrl)
   await expect(connectors).toContainText('Connected')
   expect(await window.evaluate(async () => (await self.ultra.connectors.list()).map((connector) => connector.id))).toEqual(['notes'])
-  await expect(window.getByText('Your connectors changed. Start a new chat to use them.')).toBeVisible()
+  await openSession(window)
+  await expect(window.getByText('Your connectors changed. Start a new session to use them.')).toBeVisible()
 
   await send(window, 'Create another note')
   await expect(conversation.getByText('Turn two finished.')).toBeVisible()

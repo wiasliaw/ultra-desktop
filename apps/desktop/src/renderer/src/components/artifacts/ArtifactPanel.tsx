@@ -27,7 +27,7 @@ export function ArtifactPanel({
   const onError = useCallback((message: string) => setScriptError(message.length > MAX_ERROR_LENGTH ? `${message.slice(0, MAX_ERROR_LENGTH)}…` : message), [])
 
   return (
-    <aside aria-label="Artifact" className="flex w-[44%] max-w-[560px] min-w-[320px] shrink-0 flex-col border-l bg-background">
+    <aside aria-label="Artifact" className="flex h-full flex-col bg-background">
       <header className="app-drag flex h-12 shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
         <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium">{view?.title ?? 'Artifact'}</h2>
         {showFrame && (

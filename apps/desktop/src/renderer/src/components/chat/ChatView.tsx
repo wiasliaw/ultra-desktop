@@ -54,7 +54,7 @@ function Item({
           </div>
           <Button size="sm" variant="outline" onClick={onRestart}>
             <RotateCw />
-            Restart conversation
+            Restart session
           </Button>
         </div>
       )
@@ -89,7 +89,7 @@ export function ChatView({ chat, empty, onOpenArtifact }: { chat: ChatState; emp
         empty
       ) : (
         <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-          <div role="log" aria-label="Conversation" className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 pt-2 pb-8">
+          <div role="log" aria-label="Messages" className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 pt-2 pb-8">
             {chat.items.map((item) => (
               <Item key={item.id} item={item} onResolve={resolve} onRestart={reset} onOpenArtifact={onOpenArtifact} />
             ))}
@@ -105,9 +105,9 @@ export function ChatView({ chat, empty, onOpenArtifact }: { chat: ChatState; emp
       <div className="mx-auto w-full max-w-[46rem] shrink-0 px-6 pb-5">
         {chat.connectorsChanged && (
           <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border bg-muted/50 py-1.5 pr-1.5 pl-3 text-[13px] text-muted-foreground">
-            <span>Your connectors changed. Start a new chat to use them.</span>
+            <span>Your connectors changed. Start a new session to use them.</span>
             <Button size="sm" variant="outline" onClick={reset}>
-              New chat
+              New session
             </Button>
           </div>
         )}

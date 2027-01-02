@@ -11,14 +11,14 @@ function ResizablePanel(props: ComponentProps<typeof ResizablePrimitive.Panel>) 
   return <ResizablePrimitive.Panel data-slot="resizable-panel" {...props} />
 }
 
-// The line is 1 px wide. The library widens the area that takes the pointer,
-// so the line does not need a wide element of its own.
+// The line is 1 px wide. Its ::after area takes the pointer 4 px on each side,
+// also above an artifact frame, which would take the pointer events itself.
 function ResizableHandle({ withHandle, className, ...props }: ComponentProps<typeof ResizablePrimitive.Separator> & { withHandle?: boolean }) {
   return (
     <ResizablePrimitive.Separator
       data-slot="resizable-handle"
       className={cn(
-        'relative z-10 flex w-px items-center justify-center bg-border outline-none focus-visible:bg-ring data-[separator=active]:bg-ring data-[separator=hover]:bg-ring aria-[orientation=horizontal]:h-px aria-[orientation=horizontal]:w-full [&[aria-orientation=horizontal]>div]:rotate-90',
+        'relative z-10 flex w-px items-center justify-center bg-border outline-none after:absolute after:inset-y-0 after:-inset-x-1 focus-visible:bg-ring data-[separator=active]:bg-ring data-[separator=hover]:bg-ring aria-[orientation=horizontal]:h-px aria-[orientation=horizontal]:w-full aria-[orientation=horizontal]:after:inset-x-0 aria-[orientation=horizontal]:after:-inset-y-1 [&[aria-orientation=horizontal]>div]:rotate-90',
         className
       )}
       {...props}

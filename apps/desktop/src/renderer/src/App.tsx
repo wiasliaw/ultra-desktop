@@ -1,13 +1,13 @@
-import { SquarePen } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { ArtifactPanel } from '@/components/artifacts/ArtifactPanel'
-import { ArtifactsSection } from '@/components/artifacts/ArtifactsSection'
+import { ArtifactsPage } from '@/components/artifacts/ArtifactsPage'
 import { ChatView } from '@/components/chat/ChatView'
-import { ConnectorsSection } from '@/components/connectors/ConnectorsSection'
+import { ConnectorsPage } from '@/components/connectors/ConnectorsPage'
+import { SettingsPage } from '@/components/settings/SettingsPage'
 import { ClaudeGuide } from '@/components/setup/ClaudeGuide'
 import { AppShell } from '@/components/shell/AppShell'
+import { Navigation, PAGES, type View } from '@/components/shell/Navigation'
 import { Welcome } from '@/components/shell/Welcome'
-import { Button } from '@/components/ui/button'
 import { useArtifacts } from '@/hooks/use-artifacts'
 import { useChat } from '@/hooks/use-chat'
 import { useConnectors } from '@/hooks/use-connectors'
@@ -25,40 +25,45 @@ export function App() {
   const connectors = useConnectors()
   const chat = useChat()
   const artifacts = useArtifacts()
+  const [view, setView] = useState<View>('session')
 
+  // The main process holds one session. It gets a row at its first message.
   const firstMessage = chat.items.find((item) => item.kind === 'user')?.text
-  const title = status !== 'ready' ? undefined : firstMessage ? firstMessage.slice(0, TITLE_LENGTH) : 'New chat'
+  const sessionTitle = firstMessage?.slice(0, TITLE_LENGTH)
+  const title = view !== 'session' ? PAGES[view].label : status !== 'ready' ? undefined : (sessionTitle ?? 'New session')
+
+  const newSession = () => {
+    if (chat.items.length > 0) void window.ultra.chat.reset()
+    setView('session')
+  }
+  const openArtifact = (id: string) => {
+    artifacts.open(id)
+    setView('session')
+  }
 
   return (
     <AppShell
       title={title}
       panel={
-        artifacts.current && (
-          <ArtifactPanel artifact={artifacts.current} onApprove={artifacts.approve} onClose={artifacts.close} />
-        )
+        view === 'session' &&
+        artifacts.current && <ArtifactPanel artifact={artifacts.current} onApprove={artifacts.approve} onClose={artifacts.close} />
       }
       sidebar={
-        <>
-          <Button
-            variant="ghost"
-            className="h-8 justify-start gap-2 px-2 text-[13px] font-normal hover:bg-sidebar-accent"
-            disabled={status !== 'ready' || chat.items.length === 0}
-            onClick={() => void window.ultra.chat.reset()}
-          >
-            <SquarePen className="text-muted-foreground" />
-            New chat
-          </Button>
-          <ArtifactsSection
-            entries={artifacts.entries}
-            openId={artifacts.current?.id}
-            onOpen={artifacts.open}
-            onRemove={(id) => void artifacts.remove(id)}
-          />
-          <ConnectorsSection connectors={connectors} />
-        </>
+        <Navigation
+          view={view}
+          sessions={sessionTitle === undefined ? [] : [{ title: sessionTitle }]}
+          onNavigate={setView}
+          onNewSession={newSession}
+        />
       }
     >
-      {status === null ? (
+      {view === 'artifacts' ? (
+        <ArtifactsPage entries={artifacts.entries} openId={artifacts.current?.id} onOpen={openArtifact} onRemove={(id) => void artifacts.remove(id)} />
+      ) : view === 'connectors' ? (
+        <ConnectorsPage connectors={connectors} />
+      ) : view === 'settings' ? (
+        <SettingsPage />
+      ) : status === null ? (
         <p role="status" className="flex flex-1 items-center justify-center pb-16 text-[13px] text-muted-foreground">
           Checking your AI account
         </p>

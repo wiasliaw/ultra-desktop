@@ -346,9 +346,9 @@ function describeStoreError(error: { kind: string; id?: string; issues?: string[
 function describeGatewayError(kind: 'unknown_connector' | 'needs_reauth' | 'upstream_failed', connector: string): string {
   switch (kind) {
     case 'unknown_connector':
-      return `The connector ${connector} is not connected. Add it again in the sidebar.`
+      return `The connector ${connector} is not connected. Add it again on the Connectors page.`
     case 'needs_reauth':
-      return `The connector ${connector} needs you to reconnect it in the sidebar.`
+      return `The connector ${connector} needs you to reconnect it on the Connectors page.`
     case 'upstream_failed':
       return `The connector ${connector} did not answer. Try again.`
   }

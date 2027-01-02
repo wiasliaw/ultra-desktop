@@ -1,11 +1,36 @@
 import { PanelLeft } from 'lucide-react'
 import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react'
+import { usePanelRef, type LayoutChangedMeta } from 'react-resizable-panels'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { usePersistentState } from '@/hooks/use-persistent-state'
 import { cn } from '@/lib/utils'
 import { IconButton } from './IconButton'
 import { Sidebar } from './Sidebar'
 
+// Widths in px. A border between two columns is 1 px wide.
+const LEFT = { min: 200, max: 400, initial: 272 }
+const RIGHT = { min: 320, initial: 460 }
+const MIDDLE_MIN = 340
+const BORDER = 1
+
+/** Stores the width of a column after the user resized it. Other changes (window size, first layout) keep the stored width. */
+function useStoredWidth(key: string, initial: number) {
+  const [width, setWidth] = usePersistentState(key, initial)
+  const panel = usePanelRef()
+  const onLayoutChanged = (_layout: unknown, meta: LayoutChangedMeta) => {
+    const size = panel.current?.getSize().inPixels
+    if (meta.isUserInteraction && size !== undefined) setWidth(Math.round(size))
+  }
+  return { width, panel, onLayoutChanged }
+}
+
+// The left column sits in the outer group and the right column in an inner
+// group with the middle column. A drag of one border therefore never resizes
+// the column on the far side. When the window narrows, the inner group gives
+// up space first: the middle column down to its minimum, then the right
+// column. Only when the inner group is at its minimum does the left column
+// shrink.
 export function AppShell({
   sidebar,
   title,
@@ -20,6 +45,8 @@ export function AppShell({
   children: ReactNode
 }) {
   const [collapsed, setCollapsed] = usePersistentState('shell.sidebar-collapsed', false)
+  const left = useStoredWidth('shell.left-width', LEFT.initial)
+  const right = useStoredWidth('shell.right-width', RIGHT.initial)
   const showButton = useRef<HTMLButtonElement>(null)
   const hideButton = useRef<HTMLButtonElement>(null)
   const toggled = useRef(false)
@@ -39,29 +66,59 @@ export function AppShell({
   }
   return (
     <TooltipProvider>
-      <div className="flex h-full">
-        <Sidebar collapsed={collapsed} onCollapse={(event) => toggle(true, event)} collapseButtonRef={hideButton}>
-          {sidebar}
-        </Sidebar>
-        <main className="flex min-w-[340px] flex-1 flex-col">
-          <header
-            className={cn(
-              'app-drag flex h-12 shrink-0 items-center gap-2 pr-3 transition-[padding] duration-200 ease-out motion-reduce:transition-none',
-              collapsed ? 'pl-[84px]' : 'pl-4'
+      <ResizablePanelGroup id="columns" onLayoutChanged={left.onLayoutChanged}>
+        {!collapsed && (
+          <>
+            <ResizablePanel
+              id="left"
+              panelRef={left.panel}
+              defaultSize={left.width}
+              minSize={LEFT.min}
+              maxSize={LEFT.max}
+              groupResizeBehavior="preserve-pixel-size"
+            >
+              <Sidebar onCollapse={(event) => toggle(true, event)} collapseButtonRef={hideButton}>
+                {sidebar}
+              </Sidebar>
+            </ResizablePanel>
+            <ResizableHandle aria-label="Resize sidebar" className="app-no-drag" />
+          </>
+        )}
+        <ResizablePanel id="content" minSize={panel ? MIDDLE_MIN + BORDER + RIGHT.min : MIDDLE_MIN}>
+          <ResizablePanelGroup id="content-columns" onLayoutChanged={right.onLayoutChanged}>
+            <ResizablePanel id="middle" minSize={MIDDLE_MIN}>
+              <main className="flex h-full flex-col">
+                <header
+                  className={cn('app-drag flex h-12 shrink-0 items-center gap-2 pr-3', collapsed ? 'pl-[84px]' : 'pl-4')}
+                >
+                  {collapsed && (
+                    <IconButton ref={showButton} label="Show sidebar" onClick={(event) => toggle(false, event)}>
+                      <PanelLeft />
+                    </IconButton>
+                  )}
+                  <h1 className="min-w-0 flex-1 truncate text-[13px] font-medium">{title}</h1>
+                  {headerActions}
+                </header>
+                <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+              </main>
+            </ResizablePanel>
+            {panel && (
+              <>
+                <ResizableHandle aria-label="Resize panel" className="app-no-drag" />
+                <ResizablePanel
+                  id="right"
+                  panelRef={right.panel}
+                  defaultSize={right.width}
+                  minSize={RIGHT.min}
+                  groupResizeBehavior="preserve-pixel-size"
+                >
+                  {panel}
+                </ResizablePanel>
+              </>
             )}
-          >
-            {collapsed && (
-              <IconButton ref={showButton} label="Show sidebar" onClick={(event) => toggle(false, event)}>
-                <PanelLeft />
-              </IconButton>
-            )}
-            <h1 className="min-w-0 flex-1 truncate text-[13px] font-medium">{title}</h1>
-            {headerActions}
-          </header>
-          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-        </main>
-        {panel}
-      </div>
+          </ResizablePanelGroup>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </TooltipProvider>
   )
 }

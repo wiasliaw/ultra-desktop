@@ -120,7 +120,7 @@ test('a server reads no token and gets no API of Node.js, Electron or the app pa
   // A chat turn makes the endpoint of the gateway exist, with its bearer token.
   await agent.script([{ type: 'say', text: 'Hello.' }, { type: 'end' }])
   await send(window, 'Hi')
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Hello.')).toBeVisible()
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Hello.')).toBeVisible()
 
   const probe = attemptsServer({
     node: '[typeof require, typeof process, typeof module, typeof global, typeof Buffer].join()',

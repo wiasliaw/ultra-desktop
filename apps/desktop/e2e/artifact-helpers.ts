@@ -15,7 +15,7 @@ export async function buildArtifact(window: Page, agent: FakeAgent, artifact: Ar
     { type: 'end' }
   ])
   await send(window, `Build ${artifact.title}`)
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText(`I built ${artifact.title}.`)).toBeVisible()
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText(`I built ${artifact.title}.`)).toBeVisible()
 }
 
 export const panelOf = (window: Page) => window.getByRole('complementary', { name: 'Artifact' })

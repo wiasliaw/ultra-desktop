@@ -163,7 +163,7 @@ export function createChatService(options: ChatServiceOptions): ChatService {
     void session.exited.then((exit) => {
       if (current.closed || state.status === 'running') return
       log.warn(`agent exited while idle (code ${exit.code}, signal ${exit.signal})`)
-      void fail(current, 'The agent stopped. Restart the conversation to continue.')
+      void fail(current, 'The agent stopped. Restart the session to continue.')
     })
   }
 
@@ -261,7 +261,7 @@ export function createChatService(options: ChatServiceOptions): ChatService {
 function describeFailure(error: unknown): string {
   if (error instanceof AgentExitedError) {
     const detail = error.exit.code === null ? `signal ${error.exit.signal}` : `exit code ${error.exit.code}`
-    return `The agent stopped before it finished (${detail}). Restart the conversation to continue.`
+    return `The agent stopped before it finished (${detail}). Restart the session to continue.`
   }
   if (error instanceof Error) return `The agent could not continue. ${error.message}`
   return 'The agent could not continue.'
