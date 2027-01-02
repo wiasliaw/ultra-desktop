@@ -90,7 +90,7 @@ Decisions that the agent proposes. The owner approves them with this document an
 
 - `session/new` does not return the model and effort options without a prompt (P1 fails) → the prototype runs before the work on the menus. On a failure the menus are not built, and the owner decides.
 - The usage report differs from what the fake agent sends → the owner runs P3 with a real model before the usage display counts as accepted. The display shows nothing when no report arrives.
-- Many mounted artifact frames use too much memory → P5 measures 1, 5 and 10 tabs and the owner judges the numbers. The fallback is to keep only the active frame, which loses typed text on a tab switch.
+- Many mounted artifact frames use too much memory → P5 measures 1, 5 and 10 tabs and the owner judges the numbers. The fallback is to keep only the active frame, which loses typed text on a tab switch. P5 measured 64.0 MB for 1 frame, 144.9 MB for 5 frames and 249.4 MB for 10 frames, and 38.3 MB with no frame: the footprint of all renderer processes, median of 5 runs (`apps/desktop/e2e/artifact-frames-memory.spec.ts`).
 - No limit on running sessions: each one is an adapter process and a `claude` process, and each one uses the subscription of the owner → the owner chose this. Idle sessions that are not on the screen hold no process.
 - A search without an index gets slow with many long sessions → a task measures 200 sessions of 200 messages. The result goes into this file. An index is a later change.
 - Messages are on disk as plain text, and tool arguments can hold data of the user → the same data is already in the session files of Claude Code. The folder is inside the data folder of the app.
