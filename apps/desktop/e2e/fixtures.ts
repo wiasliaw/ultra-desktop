@@ -30,7 +30,7 @@ async function withTempDir(use: (dir: string) => Promise<void>): Promise<void> {
 
 export interface FakeAgent {
   /** Replaces the script. A running agent keeps its old script: the next agent process reads the new one. */
-  script(steps: FakeAgentScript): Promise<void>
+  script(steps: FakeAgentScript['steps'], configOptions?: FakeAgentScript['configOptions']): Promise<void>
   log(): Promise<FakeAgentLogEntry[]>
   /** The file that tells the app to run this agent in place of Claude Code. */
   readonly definitionPath: string
@@ -68,11 +68,11 @@ export const test = base.extend<{
       const scriptPath = join(dir, 'script.json')
       const logPath = join(dir, 'agent.log')
       const definitionPath = join(dir, 'agent.json')
-      await writeFile(scriptPath, '[]')
+      await writeFile(scriptPath, JSON.stringify({ steps: [] } satisfies FakeAgentScript))
       await writeFile(logPath, '')
       await writeFile(definitionPath, JSON.stringify({ id: 'fake-agent', ...fakeAgentCommand({ scriptPath, logPath }) }))
       await use({
-        script: (steps) => writeFile(scriptPath, JSON.stringify(steps)),
+        script: (steps, configOptions) => writeFile(scriptPath, JSON.stringify({ configOptions, steps } satisfies FakeAgentScript)),
         log: () => readFakeAgentLog(logPath),
         definitionPath
       })

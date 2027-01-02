@@ -1,0 +1,17 @@
+schema: spec-driven
+
+context: |
+  Ultra Desktop is a macOS desktop app (Electron, React, TypeScript). A person asks an agent for a small tool and then
+  uses that tool in the app. The agent is Claude Code over ACP. AGENTS.md holds the rules for agents. devdoc/decisions
+  holds the earlier decisions.
+
+  原則 (the owner agreed to each one on 2027-01-02):
+  - Only a click of the user opens or changes the content of the right column. The agent cannot open a tab or switch one.
+  - Each permission record on disk is bound to the server URL and the tool name, and has a test that fails when its check breaks.
+  - One kind of data has one place where the user manages it: artifacts on the Artifacts page, connectors and local servers on the Connectors page.
+
+rules:
+  specs:
+    - 每個 Scenario 都要能在真實 app 上執行，並觀察到結果
+  tasks:
+    - 每項任務都要寫明驗證指令與預期輸出

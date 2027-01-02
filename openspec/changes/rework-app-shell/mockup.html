@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ultra Desktop layout mockup</title>
+<style>
+:root {
+  --radius: 8px;
+  --background: oklch(1 0 0); --foreground: oklch(0.2 0.005 270);
+  --card: oklch(1 0 0); --popover: oklch(1 0 0);
+  --primary: oklch(0.24 0.006 270); --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.962 0.002 270); --muted: oklch(0.962 0.002 270);
+  --muted-foreground: oklch(0.52 0.008 270); --accent: oklch(0.955 0.003 270);
+  --destructive: oklch(0.56 0.21 27); --success: oklch(0.6 0.14 155); --warning: oklch(0.7 0.15 70);
+  --info: oklch(0.62 0.12 262);
+  --border: oklch(0.918 0.003 270); --input: oklch(0.89 0.004 270); --ring: oklch(0.62 0.12 262);
+  --sidebar: oklch(0.975 0.002 270); --sidebar-accent: oklch(0.935 0.004 270);
+  --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang TC', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+:root[data-mode=dark] {
+  --background: oklch(0.19 0.004 270); --foreground: oklch(0.94 0.003 270);
+  --card: oklch(0.225 0.005 270); --popover: oklch(0.245 0.005 270);
+  --primary: oklch(0.93 0.003 270); --primary-foreground: oklch(0.2 0.005 270);
+  --secondary: oklch(0.27 0.005 270); --muted: oklch(0.27 0.005 270);
+  --muted-foreground: oklch(0.68 0.008 270); --accent: oklch(0.285 0.006 270);
+  --destructive: oklch(0.68 0.19 25); --success: oklch(0.72 0.15 155); --warning: oklch(0.78 0.14 75);
+  --border: oklch(0.3 0.006 270); --input: oklch(0.34 0.007 270);
+  --sidebar: oklch(0.165 0.004 270); --sidebar-accent: oklch(0.25 0.006 270);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--background); color: var(--foreground); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden; cursor: default; user-select: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: default; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+svg.s { width: 14px; height: 14px; }
+.muted { color: var(--muted-foreground); }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow { flex: 1; min-width: 0; }
+.row { display: flex; align-items: center; gap: 8px; }
+.col { display: flex; flex-direction: column; }
+.scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
+
+/* frame */
+.app { display: flex; height: 100vh; }
+#left { background: var(--sidebar); flex: none; display: flex; flex-direction: column; overflow: hidden; }
+#right { flex: none; display: flex; flex-direction: column; background: var(--background); overflow: hidden; }
+main { flex: 1; min-width: 340px; display: flex; flex-direction: column; }
+.gutter { flex: none; width: 1px; background: var(--border); position: relative; cursor: col-resize; z-index: 5; }
+.gutter::after { content: ''; position: absolute; inset: 0 -4px; }
+.gutter:hover, .gutter.drag { background: var(--ring); }
+.bar { height: 48px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; }
+.lights { display: flex; gap: 8px; padding: 0 6px 0 4px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: var(--input); }
+
+/* buttons */
+.ib { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); }
+.ib:hover { background: var(--accent); color: var(--foreground); }
+.btn { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid transparent; background: var(--primary); color: var(--primary-foreground); font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn.outline { background: var(--background); color: var(--foreground); border-color: var(--input); }
+.btn.ghost { background: transparent; color: var(--foreground); }
+.btn.danger { background: var(--destructive); color: #fff; }
+.btn:disabled, .ib:disabled { opacity: .45; }
+.btn.outline:hover:not(:disabled), .btn.ghost:hover:not(:disabled) { background: var(--accent); }
+
+/* left column */
+.nav { display: flex; flex-direction: column; gap: 1px; padding: 0 10px; }
+.nav button { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; text-align: left; }
+.nav button:hover, .nav button.on { background: var(--sidebar-accent); }
+.nav button svg { color: var(--muted-foreground); }
+.nav kbd { margin-left: auto; font: 11px var(--sans); color: var(--muted-foreground); }
+.shead { display: flex; align-items: center; height: 28px; padding: 0 12px 0 18px; margin-top: 16px; gap: 6px; }
+.shead h2 { font-size: 12px; font-weight: 500; color: var(--muted-foreground); margin: 0; }
+.seg { display: inline-flex; background: var(--sidebar-accent); border-radius: 6px; padding: 2px; }
+.seg button { border: 0; background: transparent; height: 20px; padding: 0 7px; border-radius: 4px; font-size: 11.5px; color: var(--muted-foreground); }
+.seg button.on { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.search { margin: 4px 10px 6px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--input); border-radius: 6px; background: var(--background); color: var(--muted-foreground); }
+.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13px; color: var(--foreground); }
+#slist { flex: 1; min-height: 0; padding: 0 10px 8px; }
+.group { font-size: 11.5px; color: var(--muted-foreground); padding: 10px 8px 4px; }
+.srow { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 4px 4px 8px; border-radius: 6px; font-size: 13px; }
+.srow:hover, .srow.on { background: var(--sidebar-accent); }
+.srow .more { opacity: 0; }
+.srow:hover .more, .srow .more.open { opacity: 1; }
+.srow .snip { font-size: 11.5px; color: var(--muted-foreground); }
+.mark { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--input); border-top-color: var(--muted-foreground); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.menu { position: absolute; right: 4px; top: 30px; z-index: 20; min-width: 150px; padding: 4px; background: var(--popover); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .16); }
+.menu button { width: 100%; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; font-size: 13px; text-align: left; }
+.menu button:hover:not(:disabled) { background: var(--accent); }
+.menu button:disabled { opacity: .45; }
+.menu .sep { height: 1px; background: var(--border); margin: 4px 0; }
+.menu .hint { font-size: 11.5px; color: var(--muted-foreground); padding: 4px 8px 2px; }
+.foot { flex: none; padding: 8px 10px 10px; border-top: 1px solid var(--border); }
+
+/* middle */
+h1 { font-size: 13px; font-weight: 500; margin: 0; }
+.log { max-width: 736px; width: 100%; margin: 0 auto; padding: 8px 24px 32px; display: flex; flex-direction: column; gap: 16px; }
+.user { align-self: flex-end; max-width: 85%; background: var(--secondary); border-radius: 18px; padding: 10px 16px; font-size: 15px; line-height: 24px; user-select: text; }
+.asst { font-size: 15px; line-height: 24px; user-select: text; }
+.asst p { margin: 0 0 8px; } .asst ul { margin: 0 0 8px; padding-left: 20px; }
+.card { border: 1px solid var(--border); background: var(--card); border-radius: 12px; box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+.acard { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; }
+.acard b { font-size: 13px; font-weight: 500; } .acard small { font-size: 12px; color: var(--muted-foreground); }
+.tool { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground); }
+.tool b { font-weight: 500; color: var(--foreground); }
+pre.args { margin: 10px 14px 0; padding: 8px 10px; border-radius: 6px; background: var(--muted); font: 12px/20px var(--mono); overflow: auto; user-select: text; }
+.err { border: 1px solid color-mix(in oklch, var(--destructive) 30%, transparent); background: color-mix(in oklch, var(--destructive) 6%, transparent); border-radius: 12px; padding: 14px; font-size: 13px; }
+.dock { max-width: 736px; width: 100%; margin: 0 auto; padding: 0 24px 20px; flex: none; }
+.banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); font-size: 13px; color: var(--muted-foreground); }
+.composer { border: 1px solid var(--input); background: var(--card); border-radius: 18px; padding: 10px 10px 8px 16px; box-shadow: 0 1px 3px rgb(0 0 0 / .06); }
+.composer textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; font-size: 15px; line-height: 20px; min-height: 40px; }
+.pick { height: 28px; display: inline-flex; align-items: center; gap: 4px; padding: 0 4px 0 8px; border-radius: 6px; font-size: 13px; color: var(--muted-foreground); position: relative; }
+.pick select { appearance: none; border: 0; outline: 0; background: transparent; padding-right: 16px; font-size: 13px; color: var(--foreground); }
+.pick svg { position: absolute; right: 4px; pointer-events: none; }
+.pick:has(select:not(:disabled)):hover { background: var(--accent); }
+.pick select:disabled { color: var(--muted-foreground); opacity: 1; }
+.usage { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); padding: 0 6px; }
+.ring { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--muted-foreground) calc(var(--p) * 1%), var(--input) 0); -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px); mask: radial-gradient(circle, transparent 4px, #000 4.5px); }
+.send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--primary); color: var(--primary-foreground); display: inline-flex; align-items: center; justify-content: center; }
+.welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 0 24px 64px; }
+.welcome h2 { font-size: 24px; font-weight: 600; letter-spacing: -.02em; margin: 0; }
+
+/* pages */
+.page { max-width: 880px; width: 100%; margin: 0 auto; padding: 8px 32px 40px; }
+.page h2 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 4px; }
+.page h3 { font-size: 13px; font-weight: 600; margin: 28px 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 16px; }
+.tile { padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.tile:hover { border-color: var(--input); background: var(--accent); }
+.thumb { height: 84px; border-radius: 6px; background: repeating-linear-gradient(0deg, var(--muted) 0 10px, transparent 10px 18px); border: 1px solid var(--border); }
+.list { border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.list > * + * { border-top: 1px solid var(--border); }
+.item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; font-size: 13px; }
+.item.on { background: var(--accent); }
+.badge { flex: none; border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; font-size: 11px; line-height: 18px; font-weight: 500; color: var(--muted-foreground); }
+.badge.warn { border-color: color-mix(in oklch, var(--warning) 45%, transparent); background: color-mix(in oklch, var(--warning) 12%, transparent); color: var(--foreground); }
+.badge.new { border-color: transparent; background: var(--info); color: #fff; }
+.split { display: grid; grid-template-columns: 300px 1fr; gap: 20px; margin-top: 16px; align-items: start; }
+.note { font-size: 13px; line-height: 20px; color: var(--muted-foreground); margin: 0; }
+pre.code { margin: 0; padding: 12px; border-radius: 8px; background: var(--muted); font: 12px/19px var(--mono); overflow: auto; user-select: text; }
+details summary { font-size: 13px; padding: 10px 12px; }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px; font-size: 13px; }
+.field select, .inp { height: 30px; border: 1px solid var(--input); border-radius: 6px; background: var(--background); padding: 0 8px; font-size: 13px; }
+
+/* right column */
+.tabs { flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; align-self: flex-end; }
+.tab { flex: none; max-width: 170px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; font-size: 12.5px; color: var(--muted-foreground); }
+.tab.on { background: var(--background); border-color: var(--border); color: var(--foreground); margin-bottom: -1px; height: 35px; }
+.tab .ib { width: 20px; height: 20px; }
+.rbar { background: var(--sidebar); border-bottom: 1px solid var(--border); padding-left: 8px; }
+.frame { flex: 1; min-height: 0; padding: 20px; }
+.frame h4 { font-size: 16px; margin: 0 0 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-weight: 500; color: var(--muted-foreground); font-size: 12px; }
+th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); }
+.stat { padding: 12px; } .stat b { display: block; font-size: 22px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside id="left"></aside>
+  <div class="gutter" id="gl"></div>
+  <main id="main"></main>
+  <div class="gutter" id="gr"></div>
+  <aside id="right"></aside>
+</div>
+<script>
+const P = {
+  edit: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a1 1 0 0 1 3 3l-9 9-3.7 1 1-3.7z"/>',
+  grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  plug: '<path d="M12 22v-5M9 8V2M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+  settings: '<path d="M3 6h10M17 6h4M3 12h4M11 12h10M3 18h12M19 18h2"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  left: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  right: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  reload: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>',
+  window: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>',
+  back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor"/>'
+}
+const ic = (n, c = '') => '<svg class="i ' + c + '" viewBox="0 0 24 24">' + P[n] + '</svg>'
+
+const ARTIFACTS = {
+  inv: { title: 'Supply inventory', updated: 'Today 10:42' },
+  triage: { title: 'Issue triage board', updated: 'Today 09:15' },
+  overdue: { title: 'Overdue summary', updated: 'Yesterday' },
+  notes: { title: 'Notes board', updated: 'Dec 28' }
+}
+const CONNECTORS = [
+  { id: 'linear', name: 'Linear', kind: 'remote', url: 'https://mcp.linear.app/mcp', state: 'Connected', tone: 'success' },
+  { id: 'deepwiki', name: 'DeepWiki', kind: 'remote', url: 'https://mcp.deepwiki.com/mcp', state: 'Connected', tone: 'success' },
+  { id: 'notes', name: 'Notes', kind: 'remote', url: 'https://notes.example.com/mcp', state: 'Needs to reconnect', tone: 'warning' },
+  { id: 'inventory-store', name: 'inventory-store', kind: 'local', state: 'Needs approval', tone: 'warning', desc: 'Keeps the office supply list and marks items that run low.' },
+  { id: 'overdue-summary', name: 'overdue-summary', kind: 'local', state: 'Running', tone: 'success', desc: 'Counts the overdue issues of each team.' },
+  { id: 'csv-cleaner', name: 'csv-cleaner', kind: 'local', state: 'Error', tone: 'destructive', desc: 'Removes empty rows from pasted tables.', reason: 'The program registers the tool "clean_rows". The manifest does not declare it.' },
+  { id: 'report-builder', name: 'report-builder', kind: 'local', state: 'Stopped', tone: 'muted', desc: 'Builds a weekly report from stored notes.', reason: 'A call passed the limit of 10 seconds. The server starts again at the next call.' }
+]
+const sessions = [
+  { id: 's2', title: 'Inventory tool', group: 'Today', state: 'running', pinned: true, model: 'opus', effort: 'high', usage: 12, tabs: [], text: 'reorder threshold low stock' },
+  { id: 's1', title: '2027-01-02 #3', group: 'Today', state: 'approval', model: 'sonnet', effort: 'medium', usage: 38, tabs: ['inv'], tab: 'inv', text: 'office supply inventory running low' },
+  { id: 's3', title: '2027-01-02 #1', group: 'Today', state: 'unread', model: 'sonnet', effort: 'medium', usage: 21, tabs: ['triage', 'overdue'], tab: 'triage', banner: true, text: 'triage board for open issues' },
+  { id: 's4', title: '2027-01-01 #2', group: 'Yesterday', state: 'failed', model: 'haiku', effort: 'low', usage: 4, tabs: [], text: 'weekly report from notes' },
+  { id: 's5', title: 'Overdue issue summary', group: 'Yesterday', state: 'idle', model: 'sonnet', effort: 'high', usage: 64, tabs: [], text: 'overdue issues per team' },
+  { id: 's6', title: '2026-12-28 #1', group: 'Earlier', state: 'idle', model: 'default', effort: 'medium', usage: 9, tabs: [], text: 'notes board with tags' },
+  { id: 's7', title: '2026-12-20 #4', group: 'Earlier', state: 'idle', archived: true, model: 'sonnet', effort: 'medium', usage: 47, tabs: [], text: 'csv cleaner draft' },
+  { id: 's8', title: 'Notes board draft', group: 'Earlier', state: 'idle', archived: true, model: 'opus', effort: 'low', usage: 30, tabs: [], text: 'first notes board' }
+]
+const MODELS = { default: 'Default', fable: 'Fable 5.2', opus: 'Opus 5.6', sonnet: 'Sonnet 5.6', haiku: 'Haiku 5.5' }
+const EFFORTS = { low: 'Low', medium: 'Medium', high: 'High' }
+const S = { view: 'chat', cur: 's1', filter: 'active', q: '', menu: null, leftOpen: true, rightOpen: true, lw: 272, rw: 460, conn: 'inventory-store', art: null, theme: 'system', defModel: 'sonnet', defEffort: 'medium', serial: 3 }
+const cur = () => sessions.find((s) => s.id === S.cur)
+// The panel state belongs to the session. A session without a tab starts with a closed panel.
+const isOpen = (s) => s.open ?? s.tabs.length > 0
+const opts = (map, value) => Object.entries(map).map(([k, v]) => '<option value="' + k + '"' + (k === value ? ' selected' : '') + '>' + v + '</option>').join('')
+
+const MARK = {
+  running: '<span class="mark" title="Running"><span class="spin"></span></span>',
+  approval: '<span class="mark" title="Needs your approval"><span class="dot" style="background:var(--warning)"></span></span>',
+  unread: '<span class="mark" title="Finished, not read"><span class="dot" style="background:var(--info)"></span></span>',
+  failed: '<span class="mark" title="Failed" style="color:var(--destructive)">' + ic('alert', 's') + '</span>',
+  idle: '<span class="mark"></span>'
+}
+
+function sessionRows() {
+  const q = S.q.trim().toLowerCase()
+  const shown = sessions.filter((s) => !!s.archived === (S.filter === 'archived') && (!q || s.title.toLowerCase().includes(q) || s.text.includes(q)))
+  if (shown.length === 0) return '<p class="note" style="padding:10px 8px">' + (q ? 'No session matches "' + S.q + '".' : 'No archived session.') + '</p>'
+  const groups = S.filter === 'archived' ? [['Archived', shown]] : [['Pinned', shown.filter((s) => s.pinned)], ...['Today', 'Yesterday', 'Earlier'].map((g) => [g, shown.filter((s) => !s.pinned && s.group === g)])]
+  return groups.filter(([, list]) => list.length).map(([name, list]) => '<div class="group">' + name + '</div>' + list.map((s) => {
+    // A session that waits for an approval is paused, so it can be archived or deleted.
+    const busy = s.state === 'running'
+    const snip = q && !s.title.toLowerCase().includes(q) ? '<div class="snip truncate">…' + s.text + '…</div>' : ''
+    const menu = S.menu !== s.id ? '' : '<div class="menu" onclick="event.stopPropagation()">' + (s.archived
+      ? '<button>' + ic('archive', 's') + 'Unarchive</button><div class="sep"></div><button style="color:var(--destructive)">' + ic('trash', 's') + 'Delete</button>'
+      : '<button>' + ic('edit', 's') + 'Rename</button><button>' + ic('pin', 's') + (s.pinned ? 'Unpin' : 'Pin') + '</button><div class="sep"></div><button ' + (busy ? 'disabled' : '') + '>' + ic('archive', 's') + 'Archive</button><button ' + (busy ? 'disabled' : '') + ' style="color:var(--destructive)">' + ic('trash', 's') + 'Delete</button>' + (busy ? '<div class="hint">Stop the session first.</div>' : '')) + '</div>'
+    return '<div class="srow ' + (S.view === 'chat' && S.cur === s.id ? 'on' : '') + '" onclick="act(\'session\',\'' + s.id + '\')">' + MARK[s.state] + '<div class="grow"><div class="truncate">' + s.title + '</div>' + snip + '</div>' + (s.pinned ? '<span class="muted">' + ic('pin', 's') + '</span>' : '') + '<button class="ib more ' + (S.menu === s.id ? 'open' : '') + '" title="Session actions" onclick="event.stopPropagation();act(\'menu\',\'' + s.id + '\')">' + ic('more') + '</button>' + menu + '</div>'
+  }).join('')).join('')
+}
+
+function renderLeft() {
+  const el = document.getElementById('left')
+  el.style.width = S.leftOpen ? S.lw + 'px' : '0'
+  document.getElementById('gl').style.display = S.leftOpen ? '' : 'none'
+  const nav = (view, icon, label) => '<button class="' + (S.view === view ? 'on' : '') + '" onclick="act(\'view\',\'' + view + '\')">' + ic(icon) + label + '</button>'
+  el.innerHTML = '<div class="bar"><div class="lights"><i></i><i></i><i></i></div><span class="grow"></span><button class="ib" title="Hide sidebar" onclick="act(\'left\')">' + ic('left') + '</button></div>' +
+    '<div class="nav"><button onclick="act(\'new\')">' + ic('edit') + 'New session<kbd>⌘N</kbd></button>' + nav('artifacts', 'grid', 'Artifacts') + nav('connectors', 'plug', 'Connectors') + '</div>' +
+    '<div class="shead"><h2 class="grow">Sessions</h2><div class="seg"><button class="' + (S.filter === 'active' ? 'on' : '') + '" onclick="act(\'filter\',\'active\')">Active</button><button class="' + (S.filter === 'archived' ? 'on' : '') + '" onclick="act(\'filter\',\'archived\')">Archived</button></div></div>' +
+    '<label class="search">' + ic('search', 's') + '<input id="q" placeholder="Search titles and messages" value="' + S.q + '" oninput="S.q=this.value;document.getElementById(\'slist\').innerHTML=sessionRows()"></label>' +
+    '<div id="slist" class="scroll">' + sessionRows() + '</div>' +
+    '<div class="foot nav" style="padding-left:10px">' + nav('settings', 'settings', 'Settings') + '</div>'
+}
+
+const toolRow = (server, tool, label, mark) => '<div class="tool">' + mark + '<span><b>' + server + '</b> · <span class="mono">' + tool + '</span></span><span style="font-size:12px">' + label + '</span></div>'
+const okMark = '<span style="color:var(--success)">' + ic('check', 's') + '</span>'
+const artifactCard = (id, action) => '<div class="card acard">' + ic('window') + '<div class="col grow"><b class="truncate">' + ARTIFACTS[id].title + '</b><small>Artifact ' + action + '</small></div><button class="btn outline" onclick="act(\'open\',\'' + id + '\')">Open</button></div>'
+
+function transcript(s) {
+  if (s.id === 's1') return '<div class="user">Build a tool that tracks the office supply inventory. I want to add items and see what runs low.</div>' +
+    '<div class="asst"><p>I will build two parts:</p><ul><li>A local server that stores the items.</li><li>An artifact that shows the list and a form.</li></ul></div>' +
+    '<div class="card acard">' + ic('server') + '<div class="col grow"><b class="truncate">inventory-store</b><small>Local server updated · Needs approval</small></div><button class="btn outline" onclick="act(\'conn\',\'inventory-store\')">Review</button></div>' +
+    toolRow('Linear', 'list_issues', 'Succeeded', okMark) + artifactCard('inv', 'created') +
+    '<div class="asst"><p>The artifact is ready. Approve the local server first. I also want to file one issue for the items that are out of stock.</p></div>' +
+    '<section class="card"><div class="row" style="padding:12px 14px 0;font-size:13px"><span style="color:var(--warning)">' + ic('shield') + '</span><span><b style="font-weight:500">Linear</b> · <span class="mono">save_issue</span></span></div><p class="note" style="padding:6px 14px 0">The agent wants to call a tool that can change data in Linear.</p><pre class="args">{\n  "title": "Reorder: printer paper, whiteboard markers",\n  "team": "Office"\n}</pre><div class="row" style="padding:12px 14px 14px"><button class="btn">Allow once</button><button class="btn outline">Allow for this chat</button><button class="btn ghost">Deny</button></div></section>'
+  if (s.id === 's2') return '<div class="user">Add a reorder threshold to each item and mark the items below it.</div><div class="asst"><p>I will update the local server and then the artifact.</p></div>' + toolRow('inventory-store', 'list_items', 'Running', '<span class="spin"></span>') + '<div class="tool"><span class="dot" style="background:var(--muted-foreground)"></span>Thinking</div>'
+  if (s.id === 's3') return '<div class="user">Make a triage board for the open issues of this month.</div>' + toolRow('Linear', 'list_issues', 'Succeeded', okMark) + artifactCard('triage', 'created') + '<div class="asst"><p>The board lists 14 open issues. You can change the status of each one in the artifact.</p></div>' + artifactCard('overdue', 'updated')
+  if (s.id === 's4') return '<div class="user">Build a weekly report from my notes.</div><div class="err"><div class="row" style="align-items:flex-start"><span style="color:var(--destructive)">' + ic('alert') + '</span><span>The agent stopped: it did not answer in 60 seconds.</span></div><button class="btn outline" style="margin-top:10px">' + ic('reload', 's') + 'Restart conversation</button></div>'
+  return '<div class="user">Show me the ' + s.text + '.</div><div class="asst"><p>Here is the result. Ask for a change when you need one.</p></div>' + artifactCard('notes', 'created')
+}
+
+function composer(s) {
+  const isNew = !!s.fresh
+  const busy = s.state === 'running' || s.state === 'approval'
+  const lock = isNew ? '' : 'disabled title="Locked for this session. Start a new session to change it."'
+  const used = Math.round(s.usage * 2000).toLocaleString('en-US')
+  return '<div class="composer"><textarea rows="2" placeholder="Ask the agent to build something"></textarea><div class="row" style="gap:2px">' +
+    '<label class="pick">Model<select ' + lock + '>' + opts(MODELS, s.model) + '</select>' + ic('down', 's') + '</label>' +
+    '<label class="pick">Effort<select ' + lock + '>' + opts(EFFORTS, s.effort) + '</select>' + ic('down', 's') + '</label>' +
+    '<span class="grow"></span>' + (isNew ? '' : '<span class="usage" title="' + used + ' of 200,000 tokens"><span class="ring" style="--p:' + s.usage + '"></span>' + s.usage + '% of context</span>') +
+    '<button class="send" title="' + (busy ? 'Stop' : 'Send') + '">' + ic(busy ? 'stop' : 'up') + '</button></div></div>'
+}
+
+function chatView() {
+  const s = cur()
+  const busy = s.state === 'running' || s.state === 'approval'
+  const body = s.fresh ? '<div class="welcome"><h2>What do you want to build?</h2><p class="note">Ask for a tool that reads and writes the data in your connectors.</p></div>' : '<div class="scroll grow"><div class="log">' + transcript(s) + '</div></div>'
+  const dock = s.archived
+    ? '<div class="banner"><span>This session is archived. You can read it. Unarchive it to continue.</span><button class="btn outline">Unarchive</button></div>'
+    : (s.banner ? '<div class="banner"><span>Your connectors changed.</span><button class="btn outline" ' + (busy ? 'disabled' : '') + '>Reload connectors</button></div>' : '') + composer(s)
+  return body + '<div class="dock">' + dock + '</div>'
+}
+
+function artifactsPage() {
+  // An artifact that opens from this page fills the middle column. It does not move to a session.
+  if (S.art) {
+    const a = ARTIFACTS[S.art]
+    return '<div class="row" style="flex:none;padding:0 12px 8px;border-bottom:1px solid var(--border)"><button class="btn ghost" onclick="act(\'art\',null)">' + ic('back', 's') + 'Artifacts</button><span class="grow"></span><small class="muted">Updated ' + a.updated + '</small><button class="ib" title="Reload artifact">' + ic('reload') + '</button><button class="ib" title="Delete ' + a.title + '">' + ic('trash') + '</button></div><div class="frame scroll">' + FRAMES[S.art] + '</div>'
+  }
+  return '<div class="scroll grow"><div class="page"><h2>Artifacts</h2><p class="note">The tools that the agent built. Click one to open it.</p><div class="tiles">' +
+    Object.entries(ARTIFACTS).map(([id, a]) => '<div class="card tile" onclick="act(\'art\',\'' + id + '\')"><div class="thumb"></div><div class="row"><b class="grow truncate" style="font-size:13px;font-weight:500">' + a.title + '</b><button class="ib" title="Delete ' + a.title + '" onclick="event.stopPropagation()">' + ic('trash', 's') + '</button></div><small class="muted">Updated ' + a.updated + '</small></div>').join('') + '</div></div></div>'
+}
+
+const TOOLS = {
+  'inventory-store': [['list_items', true], ['low_stock', true], ['add_item', false], ['set_threshold', false, true]],
+  'overdue-summary': [['overdue_by_team', true]],
+  'csv-cleaner': [['clean_table', true]],
+  'report-builder': [['weekly_report', true], ['save_note', false]]
+}
+function connectorDetail(c) {
+  const dotc = 'var(--' + (c.tone === 'muted' ? 'muted-foreground' : c.tone) + ')'
+  const head = '<div class="row"><h2 class="grow truncate" style="font-size:16px;margin:0">' + c.name + '</h2>' + (c.kind === 'local' ? '<span class="badge">Local</span>' : '') + '<span class="row" style="font-size:12px;gap:6px"><span class="dot" style="background:' + dotc + '"></span>' + c.state + '</span></div>'
+  if (c.kind === 'remote') return head + '<p class="note mono" style="margin-top:6px;user-select:text">' + c.url + '</p><div class="row" style="margin-top:16px">' + (c.tone === 'warning' ? '<button class="btn">Reconnect</button>' : '') + '<button class="btn outline" style="color:var(--destructive)">Remove</button></div>'
+  const approval = c.state === 'Needs approval'
+  const tools = '<h3>Tools it provides</h3><div class="list">' + TOOLS[c.id].map(([name, ro, isNew]) => '<div class="item"><span class="mono grow truncate">' + name + '</span>' + (isNew && approval ? '<span class="badge new">New</span>' : '') + '<span class="badge ' + (ro ? '' : 'warn') + '">' + (ro ? 'Reads data' : 'Can change data') + '</span></div>').join('') + '</div>'
+  const upstream = c.id === 'overdue-summary' ? '<h3>Connector tools it calls</h3><div class="list"><div class="item"><span class="grow truncate"><b style="font-weight:500">Linear</b> · <span class="mono">list_issues</span><br><span class="muted mono" style="font-size:11.5px">https://mcp.linear.app/mcp</span></span><span class="badge">Reads data</span></div></div>' : ''
+  const code = '<h3>Program</h3><div class="list"><details><summary>View the code (42 lines)</summary><pre class="code" style="border-radius:0 0 10px 10px">ultra.addTool("list_items", async () => {\n  const items = (await storage.get("items")) ?? []\n  return { items }\n})\n\nultra.addTool("add_item", async ({ name, count }) => {\n  const items = (await storage.get("items")) ?? []\n  items.push({ name, count, threshold: 5 })\n  await storage.set("items", items)\n  return { ok: true }\n})</pre></details></div>'
+  const fixed = '<p class="note" style="margin-top:12px">It has no files, no network and no tokens. It can keep data in its own storage.</p>'
+  const top = approval
+    ? '<div class="card" style="padding:14px;margin-top:14px"><div class="row" style="align-items:flex-start"><span class="muted">' + ic('shield') + '</span><div><b style="font-size:13px">This local server changed. Allow it again?</b><p class="note">The agent wrote this program. After you allow it, it runs in the app and the agent and your artifacts can call its tools.</p></div></div><div class="row" style="margin-top:12px"><button class="btn">Allow</button><button class="btn ghost">Not now</button></div></div>'
+    : c.reason ? '<div class="err" style="margin-top:14px"><div class="row" style="align-items:flex-start"><span style="color:var(--' + (c.state === 'Error' ? 'destructive' : 'muted-foreground') + ')">' + ic('alert') + '</span><span>' + c.reason + '</span></div></div>' : ''
+  const data = '<h3>Data</h3><div class="row" style="flex-wrap:wrap"><button class="btn outline">Export data</button><button class="btn outline">Import data</button><button class="btn outline" ' + (c.id === 'csv-cleaner' ? 'disabled title="No snapshot exists."' : 'title="Snapshot of Jan 2, 10:31"') + '>Restore data</button><span class="grow"></span><button class="btn outline" style="color:var(--destructive)">Remove</button></div>'
+  return head + '<p class="note" style="margin-top:6px">' + c.desc + '</p>' + top + tools + upstream + fixed + code + data
+}
+function connectorsPage() {
+  const row = (c) => '<div class="item ' + (S.conn === c.id ? 'on' : '') + '" onclick="act(\'pick\',\'' + c.id + '\')"><span class="dot" style="background:var(--' + (c.tone === 'muted' ? 'muted-foreground' : c.tone) + ')"></span><span class="grow truncate">' + c.name + '</span>' + (c.kind === 'local' ? '<span class="badge">Local</span>' : '') + '<span class="muted" style="font-size:11.5px">' + c.state + '</span></div>'
+  const part = (kind) => '<div class="list">' + CONNECTORS.filter((c) => c.kind === kind).map(row).join('') + '</div>'
+  return '<div class="scroll grow"><div class="page" style="max-width:980px"><div class="row"><h2 class="grow">Connectors</h2><button class="btn outline">' + ic('plus', 's') + 'Add connector</button></div><p class="note">Remote MCP servers that you added, and local servers that the agent wrote.</p><div class="split"><div><h3 style="margin-top:0">Remote</h3>' + part('remote') + '<h3>Local</h3>' + part('local') + '</div><div class="card" style="padding:18px">' + connectorDetail(CONNECTORS.find((c) => c.id === S.conn)) + '</div></div></div></div>'
+}
+
+function settingsPage() {
+  const seg = ['light', 'dark', 'system'].map((t) => '<button class="' + (S.theme === t ? 'on' : '') + '" onclick="act(\'theme\',\'' + t + '\')" style="height:24px;padding:0 12px;font-size:12.5px">' + t[0].toUpperCase() + t.slice(1) + '</button>').join('')
+  return '<div class="scroll grow"><div class="page" style="max-width:640px"><h2>Settings</h2>' +
+    '<h3>Appearance</h3><div class="list"><div class="field"><span>Theme</span><div class="seg" style="background:var(--muted)">' + seg + '</div></div></div>' +
+    '<h3>Provider</h3><div class="list"><div class="field"><div><b style="font-weight:500">Claude Code</b><div class="muted" style="font-size:12px">Installed · Signed in</div></div><div class="row"><span class="row" style="font-size:12px;gap:6px"><span class="dot" style="background:var(--success)"></span>Ready</span><button class="btn outline">' + ic('reload', 's') + 'Check again</button></div></div></div>' +
+    '<h3>Defaults for a new session</h3><div class="list"><div class="field"><span>Model</span><select onchange="S.defModel=this.value">' + opts(MODELS, S.defModel) + '</select></div><div class="field"><span>Effort</span><select onchange="S.defEffort=this.value">' + opts(EFFORTS, S.defEffort) + '</select></div></div><p class="note" style="margin-top:8px">A change in the message box applies to that session only.</p>' +
+    '<h3>Data</h3><div class="list"><div class="field"><div><span>Location</span><div class="muted mono" style="font-size:11.5px;user-select:text">~/Library/Application Support/Ultra Desktop</div></div><button class="btn outline">Reveal in Finder</button></div><div class="field"><div><span>Delete all data</span><div class="muted" style="font-size:12px">Sessions, artifacts, local servers and connectors. The app starts again.</div></div><button class="btn danger">Delete all data</button></div></div></div></div>'
+}
+
+function renderMain() {
+  const s = cur()
+  const title = { chat: s.title, artifacts: S.art ? 'Artifacts / ' + ARTIFACTS[S.art].title : 'Artifacts', connectors: 'Connectors', settings: 'Settings' }[S.view]
+  const showRight = S.view === 'chat' && !isOpen(s)
+  document.getElementById('main').innerHTML = '<div class="bar" style="padding-left:' + (S.leftOpen ? 16 : 10) + 'px">' + (S.leftOpen ? '' : '<div class="lights"><i></i><i></i><i></i></div><button class="ib" title="Show sidebar" onclick="act(\'left\')">' + ic('left') + '</button>') + '<h1 class="grow truncate">' + title + '</h1>' + (showRight ? '<button class="ib" title="Show panel" onclick="act(\'right\')">' + ic('right') + '</button>' : '') + '</div>' +
+    '<div class="col grow" style="min-height:0">' + { chat: chatView, artifacts: artifactsPage, connectors: connectorsPage, settings: settingsPage }[S.view]() + '</div>'
+}
+
+const FRAMES = {
+  inv: '<h4>Supply inventory</h4><table><tr><th>Item</th><th>In stock</th><th>Reorder at</th><th></th></tr><tr><td>Printer paper</td><td>2</td><td>5</td><td><span class="badge warn">Low</span></td></tr><tr><td>Whiteboard markers</td><td>0</td><td>4</td><td><span class="badge warn">Out</span></td></tr><tr><td>Sticky notes</td><td>18</td><td>6</td><td></td></tr><tr><td>Batteries AA</td><td>24</td><td>8</td><td></td></tr></table><div class="row" style="margin-top:14px"><input class="inp grow" placeholder="Item name"><input class="inp" style="width:70px" placeholder="Count"><button class="btn">Add</button></div>',
+  triage: '<h4>Issue triage board</h4><table><tr><th>Issue</th><th>Title</th><th>Status</th></tr><tr><td class="mono">OFF-41</td><td>Badge reader offline</td><td><select class="inp"><option>Todo</option><option>In Progress</option></select></td></tr><tr><td class="mono">OFF-39</td><td>Meeting room display flickers</td><td><select class="inp"><option>In Progress</option></select></td></tr><tr><td class="mono">OFF-37</td><td>Order standing desks</td><td><select class="inp"><option>Todo</option></select></td></tr></table>',
+  overdue: '<h4>Overdue summary</h4><div class="row"><div class="card stat grow"><b>7</b><span class="muted">Overdue</span></div><div class="card stat grow"><b>3</b><span class="muted">Due this week</span></div><div class="card stat grow"><b>2</b><span class="muted">Teams</span></div></div>',
+  notes: '<h4>Notes board</h4><p class="note">12 notes in 4 tags.</p>'
+}
+function renderRight() {
+  const s = cur()
+  const show = S.view === 'chat' && isOpen(s)
+  const el = document.getElementById('right')
+  el.style.display = document.getElementById('gr').style.display = show ? '' : 'none'
+  if (!show) return
+  el.style.width = S.rw + 'px'
+  el.innerHTML = '<div class="bar rbar"><div class="tabs">' + s.tabs.map((id) => '<div class="tab ' + (s.tab === id ? 'on' : '') + '" onclick="act(\'tab\',\'' + id + '\')">' + ic('window', 's') + '<span class="truncate">' + ARTIFACTS[id].title + '</span><button class="ib" title="Close ' + ARTIFACTS[id].title + '" onclick="event.stopPropagation();act(\'close\',\'' + id + '\')">' + ic('x', 's') + '</button></div>').join('') + '</div>' + (s.tabs.length ? '<button class="ib" title="Reload artifact">' + ic('reload') + '</button>' : '') + '<button class="ib" title="Hide panel" onclick="act(\'right\')">' + ic('right') + '</button></div>' + (s.tabs.length ? '<div class="frame scroll">' + FRAMES[s.tab] + '</div>' : '<div class="welcome"><span class="muted">' + ic('window') + '</span><p class="note" style="max-width:260px">No artifact is open in this session. Open one from the conversation or from the Artifacts page.</p></div>')
+}
+
+function applyTheme() {
+  const dark = S.theme === 'dark' || (S.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+  document.documentElement.dataset.mode = dark ? 'dark' : 'light'
+}
+function render() { applyTheme(); renderLeft(); renderMain(); renderRight() }
+
+function openTab(id) {
+  const s = cur()
+  if (!s.tabs.includes(id)) s.tabs.push(id)
+  s.tab = id
+  S.view = 'chat'
+  s.open = true
+}
+function act(name, arg) {
+  if (name !== 'menu') S.menu = null
+  if (name === 'view') { S.view = arg; S.art = null }
+  else if (name === 'art') S.art = arg
+  else if (name === 'session') { S.cur = arg; S.view = 'chat'; const s = cur(); if (s.state === 'unread') s.state = 'idle' }
+  else if (name === 'menu') S.menu = S.menu === arg ? null : arg
+  else if (name === 'filter') S.filter = arg
+  else if (name === 'left') S.leftOpen = !S.leftOpen
+  else if (name === 'right') { const s = cur(); s.open = !isOpen(s) }
+  else if (name === 'theme') S.theme = arg
+  else if (name === 'pick') S.conn = arg
+  else if (name === 'conn') { S.conn = arg; S.view = 'connectors' }
+  else if (name === 'open') openTab(arg)
+  else if (name === 'tab') cur().tab = arg
+  else if (name === 'close') { const s = cur(); s.tabs = s.tabs.filter((id) => id !== arg); if (s.tab === arg) s.tab = s.tabs[0]; if (s.tabs.length === 0) s.open = false }
+  else if (name === 'new') {
+    S.serial += 1
+    const s = { id: 'n' + S.serial, title: '2027-01-02 #' + S.serial, group: 'Today', state: 'idle', fresh: true, model: S.defModel, effort: S.defEffort, usage: 0, tabs: [], text: '' }
+    sessions.unshift(s); S.cur = s.id; S.view = 'chat'; S.filter = 'active'
+  }
+  render()
+}
+
+function drag(gutter, side) {
+  gutter.addEventListener('pointerdown', (down) => {
+    gutter.setPointerCapture(down.pointerId); gutter.classList.add('drag')
+    const start = side === 'left' ? S.lw : S.rw
+    const move = (event) => {
+      const delta = event.clientX - down.clientX
+      const others = (side === 'left' ? (document.getElementById('right').offsetWidth) : (S.leftOpen ? S.lw : 0)) + 340
+      const max = Math.max(side === 'left' ? 200 : 320, innerWidth - others)
+      if (side === 'left') { S.lw = Math.min(Math.min(400, max), Math.max(200, start + delta)); document.getElementById('left').style.width = S.lw + 'px' }
+      else { S.rw = Math.min(max, Math.max(320, start - delta)); document.getElementById('right').style.width = S.rw + 'px' }
+    }
+    const up = () => { gutter.classList.remove('drag'); gutter.removeEventListener('pointermove', move); gutter.removeEventListener('pointerup', up) }
+    gutter.addEventListener('pointermove', move); gutter.addEventListener('pointerup', up)
+  })
+}
+drag(document.getElementById('gl'), 'left'); drag(document.getElementById('gr'), 'right')
+document.addEventListener('click', () => { if (S.menu) { S.menu = null; renderLeft() } })
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme)
+render()
+</script>
+</body>
+</html>
