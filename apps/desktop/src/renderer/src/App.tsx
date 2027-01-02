@@ -9,9 +9,9 @@ import { AppShell } from '@/components/shell/AppShell'
 import { Welcome } from '@/components/shell/Welcome'
 import { Button } from '@/components/ui/button'
 import { useArtifacts } from '@/hooks/use-artifacts'
-import { useChat } from '@/hooks/use-chat'
 import { useConnectors } from '@/hooks/use-connectors'
 import { usePersistentState } from '@/hooks/use-persistent-state'
+import { useSession } from '@/hooks/use-session'
 import type { ClaudeStatus } from '../../shared/ultra-api'
 
 const TITLE_LENGTH = 60
@@ -23,7 +23,8 @@ export function App() {
   const check = () => void window.ultra.checkClaudeStatus().then(setStatus)
   useEffect(check, [])
   const connectors = useConnectors()
-  const chat = useChat()
+  const session = useSession()
+  const { chat } = session.session
   const artifacts = useArtifacts()
 
   const firstMessage = chat.items.find((item) => item.kind === 'user')?.text
@@ -43,7 +44,7 @@ export function App() {
             variant="ghost"
             className="h-8 justify-start gap-2 px-2 text-[13px] font-normal hover:bg-sidebar-accent"
             disabled={status !== 'ready' || chat.items.length === 0}
-            onClick={() => void window.ultra.chat.reset()}
+            onClick={session.startNew}
           >
             <SquarePen className="text-muted-foreground" />
             New chat
@@ -63,7 +64,7 @@ export function App() {
           Checking your AI account
         </p>
       ) : status === 'ready' ? (
-        <ChatView chat={chat} empty={<Welcome hasConnectors={connectors.length > 0} />} onOpenArtifact={artifacts.open} />
+        <ChatView chat={chat} controls={session} empty={<Welcome hasConnectors={connectors.length > 0} />} onOpenArtifact={artifacts.open} />
       ) : (
         <ClaudeGuide status={status} onCheckAgain={check} />
       )}

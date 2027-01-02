@@ -98,7 +98,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<StepRes
     const approval = conversation().getByRole('button', { name: 'Allow once' }).first()
     const deadline = Date.now() + options.agentTimeoutMs
     while (Date.now() < deadline) {
-      const status = await window.evaluate(async () => (await self.ultra.chat.getState()).status)
+      const status = (await screenSession(window))?.status
       if (status === 'failed') throw new Error(`the agent stopped: ${await conversation().getByRole('alert').last().innerText()}`)
       if (status === 'idle') return
       if (await approval.isVisible()) {
@@ -240,8 +240,18 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<StepRes
   }
 }
 
+/** The status and the user messages of the session with the newest activity, which is the one on the screen. */
+async function screenSession(window: Page): Promise<{ status: string; userTurns: number } | undefined> {
+  return window.evaluate(async () => {
+    const [newest] = [...(await self.ultra.sessions.list())].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
+    const opened = newest && (await self.ultra.sessions.open(newest.id))
+    if (!opened?.ok) return undefined
+    return { status: opened.view.chat.status, userTurns: opened.view.chat.items.filter((item) => item.kind === 'user').length }
+  })
+}
+
 async function userTurns(window: Page): Promise<number> {
-  return window.evaluate(async () => (await self.ultra.chat.getState()).items.filter((item) => item.kind === 'user').length)
+  return (await screenSession(window))?.userTurns ?? 0
 }
 
 function escapeRegExp(text: string): string {

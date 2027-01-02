@@ -18,13 +18,22 @@ const api: UltraApi = {
     remove: (id) => ipcRenderer.invoke(IpcChannel.connectorsRemove, id),
     onChange: (listener) => subscribe(IpcChannel.connectorsChanged, listener)
   },
-  chat: {
-    getState: () => ipcRenderer.invoke(IpcChannel.chatGetState),
-    send: (text) => ipcRenderer.invoke(IpcChannel.chatSend, text),
-    stop: () => ipcRenderer.invoke(IpcChannel.chatStop),
-    reset: () => ipcRenderer.invoke(IpcChannel.chatReset),
-    resolveApproval: (callId, decision) => ipcRenderer.invoke(IpcChannel.chatResolveApproval, callId, decision),
-    onEvent: (listener) => subscribe(IpcChannel.chatEvent, listener)
+  sessions: {
+    list: () => ipcRenderer.invoke(IpcChannel.sessionsList),
+    open: (id) => ipcRenderer.invoke(IpcChannel.sessionsOpen, id),
+    openNew: () => ipcRenderer.invoke(IpcChannel.sessionsOpenNew),
+    create: (text) => ipcRenderer.invoke(IpcChannel.sessionsCreate, text),
+    send: (id, text) => ipcRenderer.invoke(IpcChannel.sessionsSend, id, text),
+    stop: (id) => ipcRenderer.invoke(IpcChannel.sessionsStop, id),
+    restart: (id) => ipcRenderer.invoke(IpcChannel.sessionsRestart, id),
+    resolveApproval: (id, callId, decision) => ipcRenderer.invoke(IpcChannel.sessionsResolveApproval, id, callId, decision),
+    rename: (id, title) => ipcRenderer.invoke(IpcChannel.sessionsRename, id, title),
+    pin: (id, pinned) => ipcRenderer.invoke(IpcChannel.sessionsPin, id, pinned),
+    archive: (id) => ipcRenderer.invoke(IpcChannel.sessionsArchive, id),
+    unarchive: (id) => ipcRenderer.invoke(IpcChannel.sessionsUnarchive, id),
+    delete: (id) => ipcRenderer.invoke(IpcChannel.sessionsDelete, id),
+    search: (query) => ipcRenderer.invoke(IpcChannel.sessionsSearch, query),
+    onEvent: (listener) => subscribe(IpcChannel.sessionsEvent, listener)
   },
   artifacts: {
     list: () => ipcRenderer.invoke(IpcChannel.artifactsList),
