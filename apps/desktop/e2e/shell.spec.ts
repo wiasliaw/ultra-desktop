@@ -182,10 +182,13 @@ test.describe('Collapse of the left column', () => {
   })
 
   test('after a key press, focus moves to the button that undoes it', async ({ window }) => {
+    // The focused element of the page. `toBeFocused` also asks for the focus of
+    // the window, and the window of a test stays in the background.
+    const focused = () => window.evaluate(() => document.activeElement?.getAttribute('aria-label'))
     await window.getByRole('button', { name: 'Hide sidebar' }).press('Enter')
-    await expect(window.getByRole('button', { name: 'Show sidebar' })).toBeFocused()
+    await expect.poll(focused).toBe('Show sidebar')
     await window.getByRole('button', { name: 'Show sidebar' }).press('Enter')
-    await expect(window.getByRole('button', { name: 'Hide sidebar' })).toBeFocused()
+    await expect.poll(focused).toBe('Hide sidebar')
   })
 })
 
