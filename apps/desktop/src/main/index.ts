@@ -8,7 +8,6 @@ import { AGENT_INSTRUCTIONS } from './agent-instructions'
 import { ARTIFACT_SCHEME } from './artifact-document'
 import { serveArtifacts } from './artifact-protocol'
 import { createArtifactService } from './artifact-service'
-import { createChatService } from './chat-service'
 import { claudeSearchPath } from './claude-code'
 import { createConnectorListStore } from './connector-list-store'
 import { broadcast, registerIpc } from './ipc'
@@ -18,6 +17,8 @@ import { createSafeStorageSecretStore } from './safe-storage-secret-store'
 import { SERVER_SCHEME } from './server-document'
 import { createServerRuntime } from './server-runtime'
 import { createServerService, RESERVED_IDS, type ServerService } from './server-service'
+import { createSessionService } from './session-service'
+import { createSessionStore } from './session-store'
 import { userDataOverride } from './user-data'
 
 const userDataDir = userDataOverride(process.env)
@@ -99,9 +100,7 @@ async function startApp(): Promise<void> {
   const artifacts = createArtifactService({
     store: artifactStore,
     gateway,
-    emit: (event) => broadcast(IpcChannel.artifactsEvent, event),
-    onAgentChange: ({ action, manifest }) =>
-      chat.addItem({ kind: 'artifact', id: chat.nextId('artifact'), artifactId: manifest.id, title: manifest.title, action })
+    emit: (event) => broadcast(IpcChannel.artifactsEvent, event)
   })
   localServers = createServerService({
     store: { userDataDir: userData },
@@ -110,29 +109,33 @@ async function startApp(): Promise<void> {
     emit: (event) => broadcast(IpcChannel.localServersEvent, event),
     log
   })
-  const chat = createChatService({
+  const sessions = createSessionService({
+    store: createSessionStore({ userDataDir: userData }),
     gateway,
-    hostTools: [...artifacts.hostTools, ...localServers.hostTools],
+    hostTools: (addCard) => [
+      ...artifacts.hostTools(({ action, manifest }) => addCard({ artifactId: manifest.id, title: manifest.title, action })),
+      ...localServers.hostTools
+    ],
     resolveAgent: (serverNames) => resolveAgentDefinition(agentEnv, AGENT_INSTRUCTIONS, serverNames),
     workspaceDir: join(userData, 'agent-workspace'),
     env: agentEnv,
     log,
-    emit: (event) => broadcast(IpcChannel.chatEvent, event)
+    emit: (event) => broadcast(IpcChannel.sessionsEvent, event)
   })
-  registerIpc({ gateway, chat, artifacts, env: process.env })
+  registerIpc({ gateway, sessions, artifacts, env: process.env })
   // The processes of the servers would slow down the window, and the window hears how each start ends.
   void createMainWindow()
     .then(() => localServers.startAll())
     .catch((error: unknown) => log.warn(`the local servers did not start: ${String(error)}`))
 
-  // The agent is a child process tree. It must not outlive the app.
+  // Each agent is a child process tree. None must outlive the app, and the messages of each session reach the disk.
   let agentStopped = false
   app.on('before-quit', (event) => {
     if (agentStopped) return
     event.preventDefault()
     // Each `set` of a program reported its end after the write, so nothing here waits for the disk.
     localServers.close()
-    void chat.reset().finally(() => {
+    void sessions.close().finally(() => {
       agentStopped = true
       app.quit()
     })

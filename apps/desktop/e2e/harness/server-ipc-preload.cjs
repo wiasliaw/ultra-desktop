@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 const heard = []
-for (const channel of ['chat:event', 'connectors:changed', 'artifacts:event', 'local-servers:event']) {
+for (const channel of ['sessions:event', 'connectors:changed', 'artifacts:event', 'local-servers:event']) {
   ipcRenderer.on(channel, (_event, payload) => heard.push(payload))
 }
 contextBridge.exposeInMainWorld('stolen', {

@@ -51,7 +51,7 @@ const gateway = {
   onChange: () => () => undefined
 } as unknown as McpGateway
 
-const hostTool = (name: string) => service.hostTools.find((tool) => tool.name === name)!
+const hostTool = (name: string) => service.hostTools(() => undefined).find((tool) => tool.name === name)!
 const resultText = (result: { content: readonly unknown[] }) => (result.content[0] as { text: string }).text
 
 async function createArtifact(tools: { connector: string; tool: string }[], html = '<h1>v1</h1>'): Promise<string> {
@@ -86,8 +86,7 @@ beforeEach(async () => {
   service = createArtifactService({
     store: { userDataDir: join(sandbox, 'user-data') },
     gateway,
-    emit: () => undefined,
-    onAgentChange: () => undefined
+    emit: () => undefined
   })
 })
 

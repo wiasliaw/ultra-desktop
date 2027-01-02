@@ -1,7 +1,7 @@
 import { connectorId, type HostTool, type McpGateway, type ToolResult } from '@ultra-desktop/mcp-gateway'
 import type { LocalServerEvent, LocalServerStatus } from '../shared/local-servers'
 import type { ToolRef } from './artifact-store'
-import { HOST_SERVER_NAME } from './chat-service'
+import { HOST_SERVER_NAME } from './session-service'
 import { codeProblem } from './server-code'
 import { count, MAX_ARGUMENTS_LENGTH, MAX_OPEN_ARGUMENTS_LENGTH, MAX_OPEN_CALLS } from './server-limits'
 import { createServerRuns, type CallResult, type ToolCall } from './server-runs'

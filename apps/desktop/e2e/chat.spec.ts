@@ -62,7 +62,12 @@ test('two MCP servers added by URL are authorized, and the agent calls a tool on
   expect(tokens.every((token) => typeof token === 'string' && token.length > 8)).toBe(true)
   const stored = await readTree(userDataDir)
   const printed = launcher.output.join('')
-  const sentToWindow = JSON.stringify(await window.evaluate(async () => [await self.ultra.connectors.list(), await self.ultra.chat.getState()]))
+  const sentToWindow = JSON.stringify(
+    await window.evaluate(async () => {
+      const sessions = await self.ultra.sessions.list()
+      return [await self.ultra.connectors.list(), sessions, await Promise.all(sessions.map((session) => self.ultra.sessions.open(session.id)))]
+    })
+  )
   for (const token of tokens) {
     expect(stored).not.toContain(token)
     expect(printed).not.toContain(token)

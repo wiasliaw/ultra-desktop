@@ -17,6 +17,9 @@ export type ChatItem =
   | { readonly kind: 'artifact'; readonly id: string; readonly artifactId: string; readonly title: string; readonly action: 'created' | 'updated' }
   | { readonly kind: 'error'; readonly id: string; readonly message: string }
 
+/** An artifact card as a host tool reports it. The session gives it an id. */
+export type ArtifactCard = Omit<Extract<ChatItem, { kind: 'artifact' }>, 'kind' | 'id'>
+
 export type ChatStatus = 'idle' | 'starting' | 'running' | 'failed'
 
 export interface ChatState {

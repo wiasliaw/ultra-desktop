@@ -71,8 +71,11 @@ function inputError(error: z.ZodError): ToolResult {
   return textResult(`Invalid input: ${error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`, true)
 }
 
+export type AgentChange = { readonly action: 'created' | 'updated'; readonly manifest: ArtifactManifest }
+
 export interface ArtifactService {
-  readonly hostTools: readonly HostTool[]
+  /** The artifact tools for the agent of one session. `onAgentChange` hears each artifact that this agent creates or updates. */
+  hostTools(onAgentChange: (change: AgentChange) => void): readonly HostTool[]
   list(): Promise<readonly ArtifactListEntry[]>
   open(id: string): Promise<OpenArtifactResult>
   /**
@@ -89,9 +92,8 @@ export function createArtifactService(options: {
   readonly store: ArtifactStore
   readonly gateway: McpGateway
   readonly emit: (event: ArtifactEvent) => void
-  readonly onAgentChange: (change: { action: 'created' | 'updated'; manifest: ArtifactManifest }) => void
 }): ArtifactService {
-  const { store, gateway, emit, onAgentChange } = options
+  const { store, gateway, emit } = options
 
   // A click on Allow and a change by the agent both rewrite the approval of an
   // artifact. They run one after the other for each artifact, so neither one
@@ -195,7 +197,7 @@ export function createArtifactService(options: {
     return { ok: true, artifact: await view(artifact.value.manifest) }
   }
 
-  const hostTools: HostTool[] = [
+  const hostTools = (onAgentChange: (change: AgentChange) => void): HostTool[] => [
     {
       name: 'artifact_create',
       title: 'Create artifact',

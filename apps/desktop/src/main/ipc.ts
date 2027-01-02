@@ -3,8 +3,8 @@ import { BrowserWindow, clipboard, ipcMain, session, type IpcMainInvokeEvent, ty
 import type { ApprovalDecision } from '../shared/chat'
 import { IpcChannel, type ActionResult, type ConnectorView } from '../shared/ultra-api'
 import type { ArtifactService } from './artifact-service'
-import type { ChatService } from './chat-service'
 import { checkClaudeStatus } from './claude-code'
+import type { SessionService } from './session-service'
 
 const CONNECT_MESSAGES: Record<AddConnectorError, string> = {
   invalid_url: 'Enter the https:// URL of a remote MCP server.',
@@ -38,12 +38,12 @@ function failure(error: AddConnectorError | ConnectError): ActionResult {
 
 export function registerIpc({
   gateway,
-  chat,
+  sessions,
   artifacts,
   env
 }: {
   gateway: McpGateway
-  chat: ChatService
+  sessions: SessionService
   artifacts: ArtifactService
   env: NodeJS.ProcessEnv
 }): void {
@@ -87,15 +87,24 @@ export function registerIpc({
   })
   handle(IpcChannel.connectorsRemove, (id: string) => gateway.remove(String(id)))
 
-  handle(IpcChannel.chatGetState, () => chat.getState())
-  handle(IpcChannel.chatSend, (text: string) => {
-    void chat.send(String(text))
+  handle(IpcChannel.sessionsList, () => sessions.list())
+  handle(IpcChannel.sessionsOpen, (id: string) => sessions.open(String(id)))
+  handle(IpcChannel.sessionsOpenNew, () => sessions.openNew())
+  handle(IpcChannel.sessionsCreate, (text: string) => sessions.create(String(text)))
+  // The answer of the agent arrives as events. The call returns when the message is in the session.
+  handle(IpcChannel.sessionsSend, (id: string, text: string) => {
+    void sessions.send(String(id), String(text))
   })
-  handle(IpcChannel.chatStop, () => chat.stop())
-  handle(IpcChannel.chatReset, () => chat.reset())
-  handle(IpcChannel.chatResolveApproval, (callId: string, decision: ApprovalDecision) => {
-    if (decision === 'allow-once' || decision === 'allow-chat' || decision === 'deny') chat.resolveApproval(String(callId), decision)
+  handle(IpcChannel.sessionsStop, (id: string) => sessions.stop(String(id)))
+  handle(IpcChannel.sessionsResolveApproval, (id: string, callId: string, decision: ApprovalDecision) => {
+    if (decision === 'allow-once' || decision === 'allow-chat' || decision === 'deny') sessions.resolveApproval(String(id), String(callId), decision)
   })
+  handle(IpcChannel.sessionsRename, (id: string, title: string) => sessions.rename(String(id), String(title)))
+  handle(IpcChannel.sessionsPin, (id: string, pinned: unknown) => sessions.setPinned(String(id), pinned === true))
+  handle(IpcChannel.sessionsArchive, (id: string) => sessions.setArchived(String(id), true))
+  handle(IpcChannel.sessionsUnarchive, (id: string) => sessions.setArchived(String(id), false))
+  handle(IpcChannel.sessionsDelete, (id: string) => sessions.remove(String(id)))
+  handle(IpcChannel.sessionsSearch, (query: string) => sessions.search(String(query)))
 
   handle(IpcChannel.artifactsList, () => artifacts.list())
   handle(IpcChannel.artifactsOpen, (id: string) => artifacts.open(String(id)))

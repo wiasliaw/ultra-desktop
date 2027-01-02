@@ -1,6 +1,7 @@
 import { AppWindow, CircleAlert, RotateCw } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import type { SessionControls } from '@/hooks/use-session'
 import type { ApprovalDecision, ChatItem, ChatState } from '../../../../shared/chat'
 import { Composer } from './Composer'
 import { Markdown } from './Markdown'
@@ -61,7 +62,17 @@ function Item({
   }
 }
 
-export function ChatView({ chat, empty, onOpenArtifact }: { chat: ChatState; empty: ReactNode; onOpenArtifact: (id: string) => void }) {
+export function ChatView({
+  chat,
+  controls,
+  empty,
+  onOpenArtifact
+}: {
+  chat: ChatState
+  controls: SessionControls
+  empty: ReactNode
+  onOpenArtifact: (id: string) => void
+}) {
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const busy = chat.status === 'starting' || chat.status === 'running'
@@ -80,8 +91,8 @@ export function ChatView({ chat, empty, onOpenArtifact }: { chat: ChatState; emp
     if (element) stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_THRESHOLD
   }
 
-  const reset = () => void window.ultra.chat.reset()
-  const resolve = (callId: string, decision: ApprovalDecision) => void window.ultra.chat.resolveApproval(callId, decision)
+  const reset = controls.startNew
+  const resolve = controls.resolveApproval
 
   return (
     <>
@@ -114,8 +125,8 @@ export function ChatView({ chat, empty, onOpenArtifact }: { chat: ChatState; emp
         <Composer
           busy={busy}
           disabled={chat.status === 'failed'}
-          onSend={(text) => void window.ultra.chat.send(text)}
-          onStop={() => void window.ultra.chat.stop()}
+          onSend={controls.send}
+          onStop={controls.stop}
         />
       </div>
     </>
