@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentExitedError,
   AgentStartError,
+  resumeAgentSession,
   startAgentSession,
   type AgentDefinition,
   type AgentSession,
@@ -82,6 +83,12 @@ async function startFakeAgent(steps: FakeAgentScript['steps'], sessionMeta?: Rec
   const scriptPath = join(dir, 'script.json')
   await writeFile(scriptPath, JSON.stringify({ steps } satisfies FakeAgentScript))
   return start({ id: 'fake', ...fakeAgentCommand({ scriptPath, logPath: join(dir, 'log.jsonl') }), sessionMeta })
+}
+
+async function emptyScript(): Promise<string> {
+  const scriptPath = join(dir, 'script.json')
+  await writeFile(scriptPath, JSON.stringify({ steps: [] } satisfies FakeAgentScript))
+  return scriptPath
 }
 
 async function logEntries<Type extends FakeAgentLogEntry['type']>(type: Type) {
@@ -454,6 +461,85 @@ describe('startAgentSession', () => {
     ]
     const error = await failure(start(agent, { headers }))
     expect(error).toMatchObject({ message: expect.stringMatching(/: \[redacted\] short-1 \[redacted\]$/) })
+  })
+})
+
+describe('resumeAgentSession', () => {
+  const quiet = { info: (message: string) => logLines.push(message), warn: (message: string) => logLines.push(message) }
+
+  async function resume(agent: AgentDefinition, sessionId: string, mcpServers: McpServerConfig[], configOptions?: { configId: string; value: string }[]) {
+    const session = await resumeAgentSession({ agent, cwd: dir, mcpServers, env: process.env, log: quiet, sessionId, configOptions })
+    sessions.push(session)
+    return session
+  }
+
+  it('continues a session in a new process with a longer server list and the given config values', async () => {
+    const echo = (server: string) => ({ type: 'callTool', server, tool: 'echo', arguments: { text: 'hi' } }) as const
+    const first = await startFakeAgent([{ type: 'say', text: 'Noted.' }, { type: 'end' }], { vendor: { tools: [] } })
+    await first.prompt('remember a word', ignore)
+    await first.close()
+    // Each process of the fake agent reads the script at its start.
+    await writeFile(join(dir, 'script.json'), JSON.stringify({ steps: [echo('second'), { type: 'end' }] } satisfies FakeAgentScript))
+
+    const agent: AgentDefinition = {
+      id: 'fake',
+      ...fakeAgentCommand({ scriptPath: join(dir, 'script.json'), logPath: join(dir, 'log.jsonl') }),
+      sessionMeta: { vendor: { tools: [] } }
+    }
+    const second = { ...gateway(), name: 'second' }
+    const resumed = await resume(agent, first.sessionId, [gateway(), second], [{ configId: 'model', value: 'opus' }])
+    expect(resumed.sessionId).toBe(first.sessionId)
+    expect(await resumed.prompt('call the second server', ignore)).toEqual({ stopReason: 'end_turn' })
+
+    expect(await logEntries('resumeSession')).toMatchObject([
+      { sessionId: first.sessionId, cwd: dir, mcpServers: [{ name: 'gateway', url: gateway().url }, { name: 'second', url: second.url }] }
+    ])
+    expect(await logEntries('callTool')).toMatchObject([{ server: 'second', result: { content: [{ type: 'text', text: 'gateway echo: hi' }] } }])
+    const [newPid, resumedPid] = (await logEntries('initialize')).map((entry) => entry.pid)
+    expect(resumedPid).not.toBe(newPid)
+    expect(logLines.join('\n')).not.toContain(TOKEN)
+  })
+
+  it('sends the session metadata and the config values in session/resume, and no configOptions without values', async () => {
+    const raw = rawAgent(`
+      handlers.initialize = ({ id }) =>
+        send({ id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } } } })
+      handlers['session/resume'] = ({ id, params }) => {
+        require('node:fs').appendFileSync(${JSON.stringify(join(dir, 'resumes.jsonl'))}, JSON.stringify(params) + '\\n')
+        send({ id, result: {} })
+      }
+    `)
+    const agent = { ...raw, sessionMeta: { vendor: { tools: [] } } }
+    await resume(agent, 'stored', [gateway()], [{ configId: 'model', value: 'opus' }, { configId: 'effort', value: 'high' }])
+    await resume(agent, 'stored', [gateway()])
+    const requests = (await readFile(join(dir, 'resumes.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+    expect(requests).toMatchObject([
+      {
+        sessionId: 'stored',
+        cwd: dir,
+        _meta: { vendor: { tools: [] } },
+        configOptions: [
+          { configId: 'model', value: 'opus' },
+          { configId: 'effort', value: 'high' }
+        ]
+      },
+      { sessionId: 'stored', cwd: dir, _meta: { vendor: { tools: [] } } }
+    ])
+    expect(requests[1]).not.toHaveProperty('configOptions')
+  })
+
+  it('rejects and stops the process when the agent does not know the session', async () => {
+    const error = await failure(resume({ id: 'fake', ...fakeAgentCommand({ scriptPath: await emptyScript(), logPath: join(dir, 'log.jsonl') }) }, 'no-such-session', [gateway()]))
+    expect(error).toBeInstanceOf(AgentStartError)
+    expect(error).toMatchObject({ message: expect.stringContaining('Resource not found') })
+    const pid = (await logEntry('initialize'))?.pid as number
+    await vi.waitFor(() => expect(isRunning(pid)).toBe(false))
+  })
+
+  it('rejects when the agent cannot resume a session', async () => {
+    const error = await failure(resume(rawAgent(''), 'stored', [gateway()]))
+    expect(error).toBeInstanceOf(AgentStartError)
+    expect(error).toMatchObject({ message: expect.stringContaining('cannot resume a session') })
   })
 })
 
