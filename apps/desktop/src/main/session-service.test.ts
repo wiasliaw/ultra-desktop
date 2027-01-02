@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem, ChatState } from '../shared/chat'
 import type { SessionEvent, SessionView } from '../shared/sessions'
 import { createSessionService, endOpenCalls, type SessionService } from './session-service'
-import { createSessionStore, type SessionStore } from './session-store'
+import { createSessionStore, type SessionChange, type SessionStore } from './session-store'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -29,6 +29,9 @@ let service: SessionService
 /** Each agent start waits for this gate, so a test can act while the agent starts. */
 let agentGate: Promise<void>
 let onAgentResolved: () => void
+/** Each record change and each delete of the service waits for these, so a test can act while the store writes. */
+let beforeUpdate: (change: SessionChange) => Promise<void>
+let beforeRemove: () => Promise<void>
 
 const gateway = {
   list: async () => connectors,
@@ -54,15 +57,47 @@ const hostTools = (addCard: (card: { artifactId: string; title: string; action: 
 ]
 
 /** The script of the next agent process that starts. Without one, a process gets two short turns. */
-async function nextAgent(steps: Steps): Promise<void> {
+async function nextAgent(steps: Steps, configOptions?: FakeAgentScript['configOptions']): Promise<void> {
   const path = join(sandbox, `script-${++scriptCount}.json`)
-  await writeFile(path, JSON.stringify({ steps } satisfies FakeAgentScript))
+  await writeFile(path, JSON.stringify({ steps, ...(configOptions && { configOptions }) } satisfies FakeAgentScript))
   scripts.push(path)
+}
+
+// The fake agent applies only values that its script offers.
+const MODEL_AND_EFFORT: FakeAgentScript['configOptions'] = {
+  model: { currentValue: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'opus', name: 'Opus' }] },
+  effort: { currentValue: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'high', name: 'High' }] }
+}
+
+/** A step of the service that waits until the test releases it. `reached` resolves when the service gets there. */
+function holdPoint(): { readonly wait: () => Promise<void>; readonly reached: Promise<void>; readonly release: () => void } {
+  let reach = () => undefined as void
+  let release = () => undefined as void
+  const reached = new Promise<void>((resolve) => (reach = resolve))
+  const released = new Promise<void>((resolve) => (release = resolve))
+  return {
+    wait: () => {
+      reach()
+      return released
+    },
+    reached,
+    release
+  }
 }
 
 function startService(): SessionService {
   return createSessionService({
-    store,
+    store: {
+      ...store,
+      update: async (id, change) => {
+        await beforeUpdate(change)
+        return store.update(id, change)
+      },
+      remove: async (id) => {
+        await beforeRemove()
+        return store.remove(id)
+      }
+    },
     gateway,
     hostTools,
     resolveAgent: async () => {
@@ -96,6 +131,8 @@ beforeEach(async () => {
   events = []
   agentGate = Promise.resolve()
   onAgentResolved = () => undefined
+  beforeUpdate = async () => undefined
+  beforeRemove = async () => undefined
   store = createSessionStore({ userDataDir })
   service = startService()
 })
@@ -235,6 +272,33 @@ describe('while the agent starts', () => {
     expect(textsOf(await stored(view.summary.id))).toEqual(['Hello', 'Hello after all', 'Hello.'])
   })
 
+  it('a session that the user stops before its first prompt and leaves gets a new agent session when it opens again', async () => {
+    let release = () => undefined as void
+    agentGate = new Promise((resolve) => (release = resolve))
+    const view = await service.create('Hello')
+    const id = view.summary.id
+    await service.stop(id)
+    release()
+    await untilIdle(id)
+    expect(await logOf('prompt')).toEqual([])
+    // Claude Code keeps a session only after its first prompt, so a resume of this one would fail.
+    expect((await store.read(id))?.agentSessionId).toBeUndefined()
+
+    service.openNew()
+    await vi.waitFor(async () => expect((await agentPids()).filter(isAlive)).toEqual([]))
+    const opened = await service.open(id)
+    if (!opened.ok) throw new Error(opened.message)
+    const screen = screenOf(opened.view)
+    await service.send(id, 'Hello after all')
+    expect(screen().status).toBe('idle')
+    expect(textsOf(screen().items)).toEqual(['Hello', 'Hello after all', 'Hello.'])
+
+    expect(await logOf('resumeSession')).toEqual([])
+    const second = (await logOf('newSession'))[1]!
+    expect((await logOf('prompt')).map((entry) => entry.sessionId)).toEqual([second.sessionId])
+    expect(await store.read(id)).toMatchObject({ agentSessionId: second.sessionId, lastState: 'idle' })
+  })
+
   it('the quit of the app resolves after the agent process is gone, and sends no prompt', async () => {
     const closes: Promise<void>[] = []
     // A timer runs after the service went on to start the process.
@@ -248,6 +312,7 @@ describe('while the agent starts', () => {
     expect(pids.filter(isAlive)).toEqual([])
     expect(await logOf('prompt')).toEqual([])
     expect(textsOf(await stored(view.summary.id))).toEqual(['Hello'])
+    expect((await store.read(view.summary.id))?.agentSessionId).toBeUndefined()
   })
 })
 
@@ -351,20 +416,7 @@ describe('a session that leaves the screen', () => {
     await store.update(view.summary.id, { model: 'opus', effort: 'high' })
     service.openNew()
 
-    // The fake agent applies only values that its script offers.
-    await nextAgent({ configOptions: undefined, steps: [] } as never)
-    const scriptPath = scripts.pop()!
-    await writeFile(
-      scriptPath,
-      JSON.stringify({
-        configOptions: {
-          model: { currentValue: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'opus', name: 'Opus' }] },
-          effort: { currentValue: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'high', name: 'High' }] }
-        },
-        steps: []
-      } satisfies FakeAgentScript)
-    )
-    scripts.push(scriptPath)
+    await nextAgent([], MODEL_AND_EFFORT)
     await service.open(view.summary.id)
     await vi.waitFor(async () =>
       expect((await logOf('resumeSession')).at(-1)?.configOptions).toEqual([
@@ -401,6 +453,77 @@ describe('a session that leaves the screen', () => {
     expect(again).toMatchObject({ ok: true, view: { summary: { status: 'failed' } } })
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(await agentPids()).toHaveLength(started)
+  })
+})
+
+describe('two actions on one session at the same time', () => {
+  /** A session with one turn that is not on the screen and has no agent. */
+  async function leftSession(): Promise<string> {
+    const view = await service.create('Hello')
+    await untilIdle(view.summary.id)
+    service.openNew()
+    await vi.waitFor(async () => expect((await agentPids()).filter(isAlive)).toEqual([]))
+    return view.summary.id
+  }
+
+  it('an unread session that the user leaves while it opens starts no agent', async () => {
+    const id = await leftSession()
+    await store.update(id, { unread: true })
+    const unreadWrite = holdPoint()
+    beforeUpdate = (change) => (change.unread === false ? unreadWrite.wait() : Promise.resolve())
+
+    const opening = service.open(id)
+    await unreadWrite.reached
+    service.openNew()
+    unreadWrite.release()
+    expect(await opening).toMatchObject({ ok: true })
+    await service.close()
+    // An agent that started now would have no session on the screen to end it.
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    expect(await agentPids()).toHaveLength(1)
+    expect((await agentPids()).filter(isAlive)).toEqual([])
+  })
+
+  it('a message that comes while the session is archived starts no turn, and the session can be deleted after', async () => {
+    // A second turn would still run when the archive ends the agent.
+    await nextAgent([{ type: 'say', text: 'Hello.' }, { type: 'end' }, { type: 'wait', ms: 60_000 }, { type: 'end' }])
+    const view = await service.create('Hello')
+    const id = view.summary.id
+    const screen = screenOf(view)
+    await untilIdle(id)
+    const archiveWrite = holdPoint()
+    beforeUpdate = (change) => (change.archived === true ? archiveWrite.wait() : Promise.resolve())
+
+    const archiving = service.setArchived(id, true)
+    await archiveWrite.reached
+    const sending = service.send(id, 'One more')
+    archiveWrite.release()
+    expect(await archiving).toEqual({ ok: true })
+    await sending
+
+    expect(statusOf(id)).toBe('idle')
+    expect(await service.remove(id)).toEqual({ ok: true })
+    expect(textsOf(screen().items)).toEqual(['Hello', 'Hello.'])
+    expect(await logOf('prompt')).toHaveLength(1)
+    expect(await store.list()).toEqual([])
+  })
+
+  it('an open that comes while the session is deleted finds no session and starts no agent', async () => {
+    const id = await leftSession()
+    const removal = holdPoint()
+    beforeRemove = () => removal.wait()
+
+    const removing = service.remove(id)
+    await removal.reached
+    const opening = service.open(id)
+    removal.release()
+    expect(await removing).toEqual({ ok: true })
+    expect(await opening).toEqual({ ok: false, message: 'This session no longer exists.' })
+    // The quit waits for every agent that the service holds.
+    await service.close()
+    expect(await logOf('resumeSession')).toEqual([])
+    expect(await agentPids()).toHaveLength(1)
+    expect(await store.list()).toEqual([])
   })
 })
 
