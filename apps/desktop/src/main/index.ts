@@ -35,6 +35,11 @@ if (!isOnlyApp) {
 
 keepSystemKeychain(app.commandLine, process.env)
 
+// A test run starts the app many times. With ULTRA_STAY_IN_BACKGROUND=1 the app never takes the front from the apps
+// of the person who runs it: it has no Dock icon, and it shows its window without making the app active.
+const staysInBackground = process.env.ULTRA_STAY_IN_BACKGROUND === '1'
+if (staysInBackground) app.dock?.hide()
+
 protocol.registerSchemesAsPrivileged([ARTIFACT_SCHEME, SERVER_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true } })))
 
 const log = {
@@ -62,15 +67,18 @@ function createMainWindow(): Promise<void> {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 18, y: 16 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#17171a' : '#ffffff',
+    show: !staysInBackground,
     webPreferences: { preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)) }
   })
+  if (staysInBackground) window.showInactive()
   lockDownWebContents(window.webContents, appUrl)
   // The app stays open while any window exists, and a local server runs in a hidden one.
   window.once('closed', () => app.quit())
   app.on('second-instance', () => {
     if (window.isDestroyed()) return
     if (window.isMinimized()) window.restore()
-    window.show()
+    if (staysInBackground) window.showInactive()
+    else window.show()
   })
   return window.loadURL(appUrl).catch((error: unknown) => log.warn(`the app window did not load: ${String(error)}`))
 }
