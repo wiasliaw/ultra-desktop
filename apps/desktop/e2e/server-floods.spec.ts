@@ -104,8 +104,16 @@ const STORAGE_LOOPS = {
   'large reads': `await ultra.storage.get('large ' + (i % 4))`,
   lists: `await ultra.storage.list()`,
   'large changes': `await ultra.storage.set('large ' + (i % 4), large)`,
-  'small changes that nobody awaits': `ultra.storage.set('small', i).catch(() => {}); if (i % 1_000 === 0) await new Promise((resolve) => setTimeout(resolve))`,
-  'large changes that nobody awaits': `ultra.storage.set('large ' + (i % 4), large).catch(() => {}); if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'small changes that nobody awaits 1': `ultra.storage.set('small', i).catch(() => {}); if (i % 1_000 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'large changes that nobody awaits 1': `ultra.storage.set('large ' + (i % 4), large).catch(() => {}); if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'small changes that nobody awaits 2': `ultra.storage.set('small', i).catch(() => {}); if (i % 1_000 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'large changes that nobody awaits 2': `ultra.storage.set('large ' + (i % 4), large).catch(() => {}); if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'small changes that nobody awaits 3': `ultra.storage.set('small', i).catch(() => {}); if (i % 1_000 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'large changes that nobody awaits 3': `ultra.storage.set('large ' + (i % 4), large).catch(() => {}); if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'small changes that nobody awaits 4': `ultra.storage.set('small', i).catch(() => {}); if (i % 1_000 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'large changes that nobody awaits 4': `ultra.storage.set('large ' + (i % 4), large).catch(() => {}); if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'small changes that nobody awaits 5': `ultra.storage.set('small', i).catch(() => {}); if (i % 1_000 === 0) await new Promise((resolve) => setTimeout(resolve))`,
+  'large changes that nobody awaits 5': `ultra.storage.set('large ' + (i % 4), large).catch(() => {}); if (i % 10 === 0) await new Promise((resolve) => setTimeout(resolve))`,
   'changes that are too large': `await ultra.storage.set('small', large + large).catch(() => {})`
 }
 
