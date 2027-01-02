@@ -170,9 +170,11 @@ describe('sessions that run at the same time', () => {
       [a, 'Alpha', 'Question A'],
       [b, 'Beta', 'Question B']
     ] as const) {
-      const onDisk = await stored(view.summary.id)
-      expect(textsOf(onDisk)).toEqual([question, `${name} one.${name} two.`, `${name} three.`])
-      expect(onDisk.filter((item) => item.kind === 'artifact')).toMatchObject([{ artifactId: `${name}-artifact`, title: `${name} card` }])
+      // The end of a turn writes right after the status event.
+      await vi.waitFor(async () => expect(textsOf(await stored(view.summary.id))).toEqual([question, `${name} one.${name} two.`, `${name} three.`]))
+      expect((await stored(view.summary.id)).filter((item) => item.kind === 'artifact')).toMatchObject([
+        { artifactId: `${name}-artifact`, title: `${name} card` }
+      ])
     }
     const newSessions = await logOf('newSession')
     expect(new Set(newSessions.map((entry) => entry.sessionId)).size).toBe(2)
@@ -472,6 +474,7 @@ describe('the actions on a session', () => {
     await nextAgent([{ type: 'say', text: 'Set the THRESHOLD to 5.' }, { type: 'end' }])
     const view = await service.create('Which limit?')
     await untilIdle(view.summary.id)
+    await vi.waitFor(async () => expect(textsOf(await stored(view.summary.id))).toHaveLength(2))
     expect(await service.search('threshold')).toEqual([{ summary: expect.objectContaining({ id: view.summary.id }), snippet: 'Set the THRESHOLD to 5.' }])
     expect(await service.search('nowhere')).toEqual([])
   })
