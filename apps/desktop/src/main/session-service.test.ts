@@ -179,6 +179,10 @@ describe('sessions that run at the same time', () => {
     const newSessions = await logOf('newSession')
     expect(new Set(newSessions.map((entry) => entry.sessionId)).size).toBe(2)
     expect((await store.read(a.summary.id))?.agentSessionId).not.toBe((await store.read(b.summary.id))?.agentSessionId)
+    // Each session has its own agent process and its own endpoint. Each endpoint makes its own bearer token.
+    expect(new Set(await agentPids()).size).toBe(2)
+    const endpointOf = (entry: (typeof newSessions)[number]) => new URL(entry.mcpServers.find((server) => server.name === 'ultra')!.url!).origin
+    expect(new Set(newSessions.map(endpointOf)).size).toBe(2)
   })
 
   it('keep "Allow for this session" in the session where the user gave it', async () => {

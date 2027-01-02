@@ -491,7 +491,6 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
     async close() {
       const held = [...live.values()]
       live.clear()
-      onScreen = undefined
       await Promise.all(held.map((session) => endLink(session)))
       // A turn that ends now still writes its messages and its record.
       while (background.size > 0) await Promise.allSettled([...background])
