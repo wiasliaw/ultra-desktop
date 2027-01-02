@@ -96,6 +96,7 @@ export function registerIpc({
     void sessions.send(String(id), String(text))
   })
   handle(IpcChannel.sessionsStop, (id: string) => sessions.stop(String(id)))
+  handle(IpcChannel.sessionsRestart, (id: string) => sessions.restart(String(id)))
   handle(IpcChannel.sessionsResolveApproval, (id: string, callId: string, decision: ApprovalDecision) => {
     if (decision === 'allow-once' || decision === 'allow-chat' || decision === 'deny') sessions.resolveApproval(String(id), String(callId), decision)
   })

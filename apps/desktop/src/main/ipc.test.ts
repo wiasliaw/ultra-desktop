@@ -78,6 +78,7 @@ const SESSION_CHANNELS: readonly { channel: string; args: unknown[]; method: str
   { channel: IpcChannel.sessionsCreate, args: ['Hello'], method: 'create', expected: ['Hello'] },
   { channel: IpcChannel.sessionsSend, args: ['session-1', 'Hello'], method: 'send', expected: ['session-1', 'Hello'] },
   { channel: IpcChannel.sessionsStop, args: ['session-1'], method: 'stop', expected: ['session-1'] },
+  { channel: IpcChannel.sessionsRestart, args: [7], method: 'restart', expected: ['7'] },
   { channel: IpcChannel.sessionsResolveApproval, args: ['session-1', 'call-1', 'allow-chat'], method: 'resolveApproval', expected: ['session-1', 'call-1', 'allow-chat'] },
   { channel: IpcChannel.sessionsRename, args: ['session-1', 'Inventory tool'], method: 'rename', expected: ['session-1', 'Inventory tool'] },
   { channel: IpcChannel.sessionsPin, args: ['session-1', true], method: 'setPinned', expected: ['session-1', true] },

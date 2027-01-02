@@ -61,6 +61,8 @@ export interface SessionService {
   create(text: string): Promise<SessionView>
   send(id: string, text: string): Promise<void>
   stop(id: string): Promise<void>
+  /** Starts the agent of a failed session on the screen again, with the agent session and the memory that it had. */
+  restart(id: string): Promise<void>
   resolveApproval(id: string, callId: string, decision: ApprovalDecision): void
   rename(id: string, title: string): Promise<SessionSummary | undefined>
   setPinned(id: string, pinned: boolean): Promise<SessionSummary | undefined>
@@ -453,6 +455,18 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
       if (!link) return
       denyWaiting(link)
       await link.agent?.cancel()
+    },
+
+    restart(id) {
+      return step(id, async () => {
+        const session = live.get(id)
+        if (!session || onScreen !== id || session.state.status !== 'failed' || session.record.archived) return
+        await endLink(session)
+        // A failure of the new start shows as a new error, and the Restart of that error can try again.
+        dispatch(session, { type: 'status', status: 'idle' })
+        note(id, { lastState: 'idle' })
+        startAgent(session)
+      })
     },
 
     resolveApproval(id, callId, decision) {

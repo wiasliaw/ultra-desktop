@@ -138,19 +138,30 @@ test('the composer sends on Enter, keeps a line break on Shift+Enter, and Stop e
   await expect(conversation.getByText('Second answer.')).toBeVisible()
 })
 
-test('when the agent stops, the chat says so and a restart starts a new conversation', async ({ window, agent }) => {
+test('when the agent stops, the chat says so and a restart continues the same conversation', async ({ window, agent }) => {
   await agent.script([{ type: 'say', text: 'About to stop.' }, { type: 'exit', code: 3 }, { type: 'end' }])
   await send(window, 'Hello')
 
-  const alert = window.getByRole('log', { name: 'Conversation' }).getByRole('alert')
+  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const alert = conversation.getByRole('alert')
+  const composer = window.getByRole('textbox', { name: 'Message to the agent' })
   await expect(alert).toContainText('The agent stopped before it finished (exit code 3).')
-  await expect(window.getByRole('textbox', { name: 'Message to the agent' })).toBeDisabled()
+  await expect(composer).toBeDisabled()
 
   await agent.script([{ type: 'say', text: 'Back again.' }, { type: 'end' }])
   await alert.getByRole('button', { name: 'Restart conversation' }).click()
-  await expect(window.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
+  await expect(composer).toBeEnabled()
   await send(window, 'Hello again')
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Back again.')).toBeVisible()
+  await expect(conversation.getByText('Back again.')).toBeVisible()
+  await expect(conversation.getByText('About to stop.')).toBeVisible()
+  await expect(window.getByRole('heading', { level: 1 })).toHaveText('Hello')
+
+  // The new agent process resumes the agent session of the conversation, so the agent keeps its memory.
+  const log = await agent.log()
+  const created = log.flatMap((entry) => (entry.type === 'newSession' ? [entry.sessionId] : []))
+  expect(created).toHaveLength(1)
+  expect(log.flatMap((entry) => (entry.type === 'resumeSession' ? [entry.sessionId] : []))).toEqual(created)
+  expect(log.flatMap((entry) => (entry.type === 'prompt' ? [entry.sessionId] : []))).toEqual([created[0], created[0]])
 })
 
 test('a failed or cancelled connection keeps the URL and says what happened', async ({ electronApp, window, startMcpServer }) => {

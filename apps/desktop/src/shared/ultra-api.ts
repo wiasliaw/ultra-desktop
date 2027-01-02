@@ -33,6 +33,8 @@ export interface SessionsApi {
   create(text: string): Promise<SessionView>
   send(id: string, text: string): Promise<void>
   stop(id: string): Promise<void>
+  /** Starts the agent of a failed session on the screen again. The agent keeps the memory of the session. */
+  restart(id: string): Promise<void>
   resolveApproval(id: string, callId: string, decision: ApprovalDecision): Promise<void>
   rename(id: string, title: string): Promise<SessionSummary | undefined>
   pin(id: string, pinned: boolean): Promise<SessionSummary | undefined>
@@ -80,6 +82,7 @@ export const IpcChannel = {
   sessionsCreate: 'sessions:create',
   sessionsSend: 'sessions:send',
   sessionsStop: 'sessions:stop',
+  sessionsRestart: 'sessions:restart',
   sessionsResolveApproval: 'sessions:resolve-approval',
   sessionsRename: 'sessions:rename',
   sessionsPin: 'sessions:pin',

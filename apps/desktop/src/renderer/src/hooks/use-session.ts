@@ -13,6 +13,8 @@ export interface SessionControls {
   send(text: string): void
   stop(): void
   resolveApproval(callId: string, decision: ApprovalDecision): void
+  /** Starts the agent of the failed session on the screen again. A session that was never stored gives way to an empty one. */
+  restart(): void
   /** Shows an empty session. The session on the screen before stays in the store. */
   startNew(): void
 }
@@ -80,5 +82,10 @@ export function useSession(): SessionControls {
     void window.ultra.sessions.openNew()
   }, [])
 
-  return { session, send, stop, resolveApproval, startNew }
+  const restart = useCallback(() => {
+    if (id === undefined) startNew()
+    else void window.ultra.sessions.restart(id)
+  }, [id, startNew])
+
+  return { session, send, stop, resolveApproval, restart, startNew }
 }

@@ -102,7 +102,7 @@ export function ChatView({
         <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
           <div role="log" aria-label="Conversation" className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 pt-2 pb-8">
             {chat.items.map((item) => (
-              <Item key={item.id} item={item} onResolve={resolve} onRestart={reset} onOpenArtifact={onOpenArtifact} />
+              <Item key={item.id} item={item} onResolve={resolve} onRestart={controls.restart} onOpenArtifact={onOpenArtifact} />
             ))}
             {busy && (chat.thinking || chat.status === 'starting' || chat.items.at(-1)?.kind === 'user') && (
               <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">

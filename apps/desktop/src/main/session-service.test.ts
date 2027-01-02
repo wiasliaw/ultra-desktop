@@ -456,6 +456,77 @@ describe('a session that leaves the screen', () => {
   })
 })
 
+describe('Restart on a failed session', () => {
+  const crash: Steps = [{ type: 'say', text: 'About to stop.' }, { type: 'exit', code: 3 }, { type: 'end' }]
+
+  it('resumes the same agent session with the stored model and effort, also when the failure is from before the app started', async () => {
+    await nextAgent(crash)
+    const view = await service.create('Remember the word "kiwi"')
+    const id = view.summary.id
+    await vi.waitFor(() => expect(statusOf(id)).toBe('failed'))
+    const agentSessionId = (await store.read(id))!.agentSessionId!
+    await store.update(id, { model: 'opus', effort: 'high' })
+    await service.close()
+    expect((await store.read(id))?.lastState).toBe('failed')
+
+    service = startService()
+    const opened = await service.open(id)
+    if (!opened.ok) throw new Error(opened.message)
+    expect(opened.view.summary.status).toBe('failed')
+    const screen = screenOf(opened.view)
+    await nextAgent([{ type: 'say', text: 'The word is kiwi.' }, { type: 'end' }], MODEL_AND_EFFORT)
+    await service.restart(id)
+    expect(screen().status).toBe('idle')
+    await service.send(id, 'What is the word?')
+
+    expect(screen().status).toBe('idle')
+    expect(screen().items.map((item) => item.kind)).toEqual(['user', 'assistant', 'error', 'user', 'assistant'])
+    expect(textsOf(screen().items)).toEqual(['Remember the word "kiwi"', 'About to stop.', 'What is the word?', 'The word is kiwi.'])
+    expect(await logOf('resumeSession')).toMatchObject([
+      {
+        sessionId: agentSessionId,
+        configOptions: [
+          { configId: 'model', value: 'opus' },
+          { configId: 'effort', value: 'high' }
+        ]
+      }
+    ])
+    expect((await logOf('prompt')).map((entry) => entry.sessionId)).toEqual([agentSessionId, agentSessionId])
+    expect(await logOf('newSession')).toHaveLength(1)
+    await vi.waitFor(async () => expect((await store.read(id))?.lastState).toBe('idle'))
+  })
+
+  it('shows that the session cannot continue when the resume fails, keeps the messages, and can try again', async () => {
+    await nextAgent(crash)
+    const view = await service.create('Hello')
+    const id = view.summary.id
+    await vi.waitFor(() => expect(statusOf(id)).toBe('failed'))
+    service.openNew()
+    // The provider lost the data of the session.
+    await store.update(id, { agentSessionId: 'lost-session' })
+    const opened = await service.open(id)
+    if (!opened.ok) throw new Error(opened.message)
+    const screen = screenOf(opened.view)
+    const cannotContinue = () => screen().items.filter((item) => item.kind === 'error' && item.message.startsWith('This session cannot continue'))
+
+    await service.restart(id)
+    await vi.waitFor(() => expect(screen().status).toBe('failed'))
+    expect(cannotContinue()).toHaveLength(1)
+    expect(textsOf(screen().items)).toEqual(['Hello', 'About to stop.'])
+    await service.send(id, 'Are you there?')
+    expect(textsOf(screen().items)).toEqual(['Hello', 'About to stop.'])
+    await vi.waitFor(async () => expect((await store.read(id))?.lastState).toBe('failed'))
+
+    // The failed state does not hold a second try.
+    const started = (await agentPids()).length
+    await service.restart(id)
+    await vi.waitFor(() => expect(cannotContinue()).toHaveLength(2))
+    expect(await agentPids()).toHaveLength(started + 1)
+    expect(await logOf('prompt')).toHaveLength(1)
+    expect(await logOf('resumeSession')).toEqual([])
+  })
+})
+
 describe('two actions on one session at the same time', () => {
   /** A session with one turn that is not on the screen and has no agent. */
   async function leftSession(): Promise<string> {

@@ -25,6 +25,7 @@ const api: UltraApi = {
     create: (text) => ipcRenderer.invoke(IpcChannel.sessionsCreate, text),
     send: (id, text) => ipcRenderer.invoke(IpcChannel.sessionsSend, id, text),
     stop: (id) => ipcRenderer.invoke(IpcChannel.sessionsStop, id),
+    restart: (id) => ipcRenderer.invoke(IpcChannel.sessionsRestart, id),
     resolveApproval: (id, callId, decision) => ipcRenderer.invoke(IpcChannel.sessionsResolveApproval, id, callId, decision),
     rename: (id, title) => ipcRenderer.invoke(IpcChannel.sessionsRename, id, title),
     pin: (id, pinned) => ipcRenderer.invoke(IpcChannel.sessionsPin, id, pinned),
