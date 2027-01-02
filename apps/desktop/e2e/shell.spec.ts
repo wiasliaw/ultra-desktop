@@ -67,6 +67,23 @@ async function settledColumns(window: Page) {
   }
 }
 
+// A new window is never larger than the screen, and the screen of a test
+// machine can be narrower than the 1280 px that the app asks for. A window can
+// grow wider than the screen later, so each test sets the width of the app.
+// The window also moves off the screen: a move of the real mouse over it
+// reaches the page and breaks a drag that the test sends at the same time.
+const APP_WIDTH = 1280
+async function prepareWindow(app: ElectronApplication, window: Page): Promise<void> {
+  await setWindowWidth(app, window, APP_WIDTH)
+  await app.evaluate(({ BrowserWindow, session }, width) => {
+    const shown = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.session === session.defaultSession)!
+    shown.setPosition(-width - 100, 200)
+  }, APP_WIDTH)
+}
+test.beforeEach(async ({ electronApp, window }) => {
+  await prepareWindow(electronApp, window)
+})
+
 const openRightColumn = async (window: Page, agent: FakeAgent) => {
   await buildArtifact(window, agent, { title: 'Board', html: '<h1>Board</h1>', tools: [] })
   await expect(frameOf(window).getByRole('heading', { name: 'Board' })).toBeVisible()
@@ -241,7 +258,9 @@ test.describe('Layout state between starts', () => {
     await expect(sidebarOf(window)).toHaveCount(0)
     await electronApp.close()
 
-    const restarted = await (await launcher.launch()).firstWindow()
+    const restartedApp = await launcher.launch()
+    const restarted = await restartedApp.firstWindow()
+    await prepareWindow(restartedApp, restarted)
     const show = restarted.getByRole('main').getByRole('button', { name: 'Show sidebar' })
     await expect(show).toBeVisible()
     await expect(sidebarOf(restarted)).toHaveCount(0)
