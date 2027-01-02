@@ -31,6 +31,7 @@ import { MAX_TITLE_LENGTH, type OpenSessionResult, type SessionEvent, type Sessi
 import type { ActionResult } from '../shared/ultra-api'
 import { createCoalescedWriter, type CoalescedWriter } from './coalesced-writer'
 import type { SessionChange, SessionId, SessionRecord, SessionStore } from './session-store'
+import { createTurns } from './turns'
 
 export const HOST_SERVER_NAME = 'ultra'
 const HOST_DISPLAY_NAME = 'Ultra Desktop'
@@ -113,13 +114,11 @@ const newId = (prefix: string) => `${prefix}-${randomUUID()}`
 export function createSessionService(options: SessionServiceOptions): SessionService {
   const { store, gateway, hostTools, resolveAgent, workspaceDir, env, log, emit } = options
   const live = new Map<string, LiveSession>()
-  // Sessions that left memory and whose agent still stops or whose messages are still written. An open of the same
-  // session waits for it, so it never reads older messages or runs two agents for one session.
-  const leaving = new Map<string, Promise<void>>()
-  // Turns, record writes, leaves and agent stops that run. The quit of the app waits for all of them.
+  // Turns, steps, record writes and agent stops that run. The quit of the app waits for all of them.
   const background = new Set<Promise<unknown>>()
   let onScreen: string | undefined
   let screenChanges = 0
+  const inTurn = createTurns()
 
   function track<T>(work: Promise<T>): Promise<T> {
     background.add(work)
@@ -128,6 +127,15 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
       () => background.delete(work)
     )
     return work
+  }
+
+  /**
+   * The order of the actions on one session. An open, a message, a restart, an archive, a delete and a leave of the
+   * screen each run as a step after the earlier steps of that session, so each step sees what the one before it left.
+   * A turn runs outside: its start is a step, and Stop and the approvals do not wait for it.
+   */
+  function step<T>(id: string, work: () => Promise<T>): Promise<T> {
+    return track(inTurn(id, work))
   }
 
   function summarize(record: SessionRecord, status: ChatStatus): SessionSummary {
@@ -189,16 +197,12 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
 
   /** Lets go of a session that neither runs nor shows: its agent process ends and its messages reach the disk. */
   function settle(session: LiveSession): void {
-    if (onScreen === session.id || isBusy(session.state.status) || live.get(session.id) !== session) return
-    live.delete(session.id)
-    const done = track(
-      endLink(session)
-        .then(() => session.writer.flush())
-        .finally(() => {
-          if (leaving.get(session.id) === done) leaving.delete(session.id)
-        })
-    )
-    leaving.set(session.id, done)
+    void step(session.id, async () => {
+      if (onScreen === session.id || isBusy(session.state.status) || live.get(session.id) !== session) return
+      live.delete(session.id)
+      await endLink(session)
+      await session.writer.flush()
+    })
   }
 
   function denyWaiting(link: AgentLink): void {
@@ -293,18 +297,14 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
     if (link.closed) return
     const start = { agent, cwd: workspaceDir, mcpServers: servers, env, log }
     const { agentSessionId } = session.record
-    if (agentSessionId === undefined) {
-      link.agent = await startAgentSession(start)
-      // Without the stored id, a later start would be a new agent with no memory of this session. So the first
-      // prompt waits until the id is on disk.
-      if (!(await updateRecord(session.id, { agentSessionId: link.agent.sessionId }))) throw new Error('the session no longer exists')
-    } else {
-      link.agent = await resumeAgentSession({ ...start, sessionId: agentSessionId, configOptions: configOptionsOf(session.record) }).catch(
-        (error: unknown) => {
-          throw new ResumeError(describe(error))
-        }
-      )
-    }
+    link.agent =
+      agentSessionId === undefined
+        ? await startAgentSession(start)
+        : await resumeAgentSession({ ...start, sessionId: agentSessionId, configOptions: configOptionsOf(session.record) }).catch(
+            (error: unknown) => {
+              throw new ResumeError(describe(error))
+            }
+          )
     void link.agent.exited.then((exit) => {
       if (link.closed || session.state.status === 'running') return
       log.warn(`agent exited while idle (code ${exit.code}, signal ${exit.signal})`)
@@ -317,6 +317,12 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
     link.opening = openLink(session, link)
     session.link = link
     return link
+  }
+
+  /** Starts the agent of the session on the screen while its messages show. A message that the user sends meanwhile waits for it. */
+  function startAgent(session: LiveSession): void {
+    const link = connect(session)
+    link.opening.catch((error: unknown) => fail(session, link, describeFailure(error)))
   }
 
   function runTurn(session: LiveSession, text: string): Promise<void> {
@@ -335,7 +341,14 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
         return
       }
       if (session.state.status !== 'running') dispatch(session, { type: 'status', status: 'running' })
-      await link.agent.prompt(text, (update) => {
+      const agent = link.agent
+      // Claude Code keeps a session only after its first prompt, so the id of a new agent session reaches the disk
+      // right before that prompt. The prompt waits for the write: without the id, a later start would have no memory
+      // of this session.
+      if (agent.sessionId !== session.record.agentSessionId && !(await updateRecord(session.id, { agentSessionId: agent.sessionId }))) {
+        throw new Error('the session no longer exists')
+      }
+      await agent.prompt(text, (update) => {
         if (link.closed) return
         if (update.type === 'message') {
           session.textId ??= newId('assistant')
@@ -357,15 +370,14 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
     }
   }
 
-  /** The session in memory, or the stored one. Waits until an earlier copy of it has left memory. */
+  /** The session in memory, or the stored one. A step of the session, so an earlier copy of it has left memory. */
   async function load(id: string): Promise<LiveSession | { readonly message: string }> {
-    await leaving.get(id)
     const held = live.get(id)
     if (held) return held
     const [record, messages] = await Promise.all([store.read(id), store.readMessages(id)])
     if (!record || (!messages.ok && messages.error === 'not-found')) return { message: 'This session no longer exists.' }
     if (!messages.ok) return { message: 'The messages of this session are damaged and cannot open.' }
-    return live.get(id) ?? hold(record, { ...emptyChat, items: endOpenCalls(messages.items), status: record.lastState })
+    return hold(record, { ...emptyChat, items: endOpenCalls(messages.items), status: record.lastState })
   }
 
   gateway.onChange(() => {
@@ -393,21 +405,16 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
 
     async open(id) {
       show(id)
-      const loaded = await load(id)
-      if (!('id' in loaded)) return { ok: false, message: loaded.message }
-      const session = loaded
-      // The user went on to another session while this one loaded.
-      if (onScreen !== id) {
-        settle(session)
+      return step(id, async (): Promise<OpenSessionResult> => {
+        const loaded = await load(id)
+        if (!('id' in loaded)) return { ok: false, message: loaded.message }
+        const session = loaded
+        if (onScreen === id && session.record.unread) await updateRecord(id, { unread: false })
+        // The user went on to another session while this one loaded or while its mark was written.
+        if (onScreen !== id) settle(session)
+        else if (!session.link && session.state.status === 'idle' && !session.record.archived) startAgent(session)
         return { ok: true, view: viewOf(session) }
-      }
-      if (session.record.unread) await updateRecord(id, { unread: false })
-      // The agent starts while the messages show. A message that the user sends meanwhile waits for it.
-      if (!session.link && session.state.status === 'idle' && !session.record.archived) {
-        const link = connect(session)
-        link.opening.catch((error: unknown) => fail(session, link, describeFailure(error)))
-      }
-      return { ok: true, view: viewOf(session) }
+      })
     },
 
     openNew() {
@@ -427,11 +434,15 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
     },
 
     async send(id, text) {
-      const session = live.get(id)
-      if (!session || session.record.archived || session.state.status !== 'idle') return
-      dispatch(session, { type: 'item', item: { kind: 'user', id: newId('user'), text } })
-      note(id, { lastActivityAt: new Date().toISOString() })
-      await runTurn(session, text)
+      const started = await step(id, async () => {
+        const session = live.get(id)
+        if (!session || session.record.archived || session.state.status !== 'idle') return undefined
+        dispatch(session, { type: 'item', item: { kind: 'user', id: newId('user'), text } })
+        note(id, { lastActivityAt: new Date().toISOString() })
+        // The step ends when the turn starts. A later archive or delete sees the busy status and asks for Stop.
+        return { turn: runTurn(session, text) }
+      })
+      await started?.turn
     },
 
     async stop(id) {
@@ -460,28 +471,31 @@ export function createSessionService(options: SessionServiceOptions): SessionSer
       return record && summaryOf(record)
     },
 
-    async setArchived(id, archived) {
-      const session = live.get(id)
-      if (session && isBusy(session.state.status)) return { ok: false, message: 'Stop the session first.' }
-      if (!(await updateRecord(id, { archived }))) return { ok: false, message: 'This session no longer exists.' }
-      // An archived session takes no message, so it needs no agent.
-      if (archived && session) await endLink(session)
-      return { ok: true }
+    setArchived(id, archived) {
+      return step(id, async (): Promise<ActionResult> => {
+        const session = live.get(id)
+        if (session && isBusy(session.state.status)) return { ok: false, message: 'Stop the session first.' }
+        if (!(await updateRecord(id, { archived }))) return { ok: false, message: 'This session no longer exists.' }
+        // An archived session takes no message, so it needs no agent.
+        if (archived && session) await endLink(session)
+        return { ok: true }
+      })
     },
 
-    async remove(id) {
-      const session = live.get(id)
-      if (session && isBusy(session.state.status)) return { ok: false, message: 'Stop the session first.' }
-      if (session) {
-        live.delete(id)
-        await endLink(session)
-        await session.writer.flush()
-      }
-      await leaving.get(id)
-      if (onScreen === id) onScreen = undefined
-      await store.remove(id)
-      emit({ type: 'removed', sessionId: id })
-      return { ok: true }
+    remove(id) {
+      return step(id, async (): Promise<ActionResult> => {
+        const session = live.get(id)
+        if (session && isBusy(session.state.status)) return { ok: false, message: 'Stop the session first.' }
+        if (session) {
+          live.delete(id)
+          await endLink(session)
+          await session.writer.flush()
+        }
+        await store.remove(id)
+        if (onScreen === id) onScreen = undefined
+        emit({ type: 'removed', sessionId: id })
+        return { ok: true }
+      })
     },
 
     async search(query) {
