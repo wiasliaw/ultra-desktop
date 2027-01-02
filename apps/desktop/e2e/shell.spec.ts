@@ -259,6 +259,11 @@ test.describe('Layout state between starts', () => {
     // The pointer moves over the artifact frame.
     const [right] = await drag(window, rightBorder, [(await borderX(rightBorder)) + (await width(panelOf(window))) - 400], () => width(panelOf(window)))
     expect(right).toBeCloseTo(400, 0)
+    // A key press on the border also sets a width.
+    await rightBorder.press('ArrowLeft')
+    await nextFrames(window)
+    const stepped = await width(panelOf(window))
+    expect(stepped).toBeGreaterThan(right! + 20)
     await sidebarOf(window).getByRole('button', { name: 'Hide sidebar' }).click()
     await expect(sidebarOf(window)).toHaveCount(0)
     await electronApp.close()
@@ -276,7 +281,7 @@ test.describe('Layout state between starts', () => {
     await openPage(restarted, 'Artifacts')
     await restarted.getByRole('list', { name: 'Artifacts' }).getByRole('button', { name: 'Board', exact: true }).click()
     await expect(panelOf(restarted)).toBeVisible()
-    expect(await width(panelOf(restarted))).toBeCloseTo(400, 0)
+    expect(Math.abs((await width(panelOf(restarted))) - stepped)).toBeLessThanOrEqual(1)
   })
 })
 
