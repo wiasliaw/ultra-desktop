@@ -14,6 +14,11 @@ const toolKind = z.enum([
   'other'
 ]) satisfies z.ZodType<ToolKind>
 
+const usage = {
+  used: z.number().int().nonnegative(),
+  size: z.number().int().positive()
+}
+
 const step = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('say'), text: z.string().min(1) }),
   z.strictObject({ type: z.literal('think'), text: z.string().min(1) }),
@@ -31,15 +36,10 @@ const step = z.discriminatedUnion('type', [
     kind: toolKind.optional(),
     rawInput: z.record(z.string(), z.unknown()).optional()
   }),
+  z.strictObject({ type: z.literal('usage'), ...usage }),
   z.strictObject({
     type: z.literal('end'),
-    usage: z
-      .strictObject({
-        used: z.number().int().nonnegative(),
-        size: z.number().int().positive(),
-        costUsd: z.number().nonnegative().optional()
-      })
-      .optional()
+    usage: z.strictObject({ ...usage, costUsd: z.number().nonnegative().optional() }).optional()
   })
 ])
 
@@ -48,17 +48,41 @@ type EndStep = Extract<Step, { type: 'end' }>
 export type TurnStep = Exclude<Step, { type: 'end' }>
 export type Turn = { steps: TurnStep[]; usage?: EndStep['usage'] }
 
-const select = z
+const choices = {
+  currentValue: z.string().min(1),
+  options: z
+    .array(z.strictObject({ value: z.string().min(1), name: z.string().min(1), description: z.string().min(1).optional() }))
+    .min(1)
+}
+const currentValueIsAChoice = [
+  (option: { currentValue: string; options: { value: string }[] }) =>
+    option.options.some(({ value }) => value === option.currentValue),
+  { message: 'currentValue must be the value of one of the options' }
+] as const
+
+const select = z.strictObject(choices).refine(...currentValueIsAChoice)
+const otherOption = z
   .strictObject({
-    currentValue: z.string().min(1),
-    options: z.array(z.strictObject({ value: z.string().min(1), name: z.string().min(1) })).min(1)
+    id: z.string().min(1),
+    name: z.string().min(1),
+    description: z.string().min(1).optional(),
+    category: z.string().min(1).optional(),
+    ...choices
   })
-  .refine((option) => option.options.some(({ value }) => value === option.currentValue), {
-    message: 'currentValue must be the value of one of the options'
-  })
+  .refine(...currentValueIsAChoice)
+
+const configOptions = z
+  .strictObject({ model: select.optional(), effort: select.optional(), others: z.array(otherOption).optional() })
+  .refine(
+    ({ model, effort, others = [] }) => {
+      const ids = [...(model ? ['model'] : []), ...(effort ? ['effort'] : []), ...others.map((option) => option.id)]
+      return new Set(ids).size === ids.length
+    },
+    { message: 'each config option needs its own id' }
+  )
 
 const script = z.strictObject({
-  configOptions: z.strictObject({ model: select.optional(), effort: select.optional() }).optional(),
+  configOptions: configOptions.optional(),
   steps: z
     .array(step)
     .refine((steps) => steps.length === 0 || steps.at(-1)?.type === 'end', {

@@ -4,6 +4,7 @@ import {
   ndJsonStream,
   PROTOCOL_VERSION,
   type ClientContext,
+  type McpServer,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type ResumeSessionResponse,
@@ -194,6 +195,16 @@ it.each([
   [
     'the current value of an option is not one of its values',
     { configOptions: { model: { currentValue: 'gamma', options: [{ value: 'alpha', name: 'Alpha' }] } }, steps: [] }
+  ],
+  [
+    'two config options have the same id',
+    {
+      configOptions: {
+        model: { currentValue: 'alpha', options: [{ value: 'alpha', name: 'Alpha' }] },
+        others: [{ id: 'model', name: 'Model', currentValue: 'alpha', options: [{ value: 'alpha', name: 'Alpha' }] }]
+      },
+      steps: []
+    }
   ]
 ])('exits at startup when %s', async (_, script) => {
   const { exited } = await startAgent(script)
@@ -205,8 +216,8 @@ it.each([
 const MODELS = {
   currentValue: 'default',
   options: [
-    { value: 'default', name: 'Default' },
-    { value: 'alpha', name: 'Alpha' },
+    { value: 'default', name: 'Default', description: 'Alpha' },
+    { value: 'alpha', name: 'Alpha', description: 'Alpha · For everyday tasks' },
     { value: 'beta', name: 'Beta' }
   ]
 }
@@ -218,6 +229,30 @@ const EFFORTS = {
     { value: 'high', name: 'High' }
   ]
 }
+const OTHERS = [
+  {
+    id: 'ultracode',
+    name: 'Ultracode',
+    description: 'Dynamic workflows on every task, at any effort level',
+    category: 'model_config',
+    currentValue: 'off',
+    options: [
+      { value: 'on', name: 'On' },
+      { value: 'off', name: 'Off' }
+    ]
+  },
+  {
+    id: 'mode',
+    name: 'Mode',
+    description: 'Session permission mode',
+    category: 'mode',
+    currentValue: 'default',
+    options: [
+      { value: 'default', name: 'Manual', description: 'Always ask before making changes' },
+      { value: 'plan', name: 'Plan', description: 'Create a plan before making changes' }
+    ]
+  }
+]
 
 async function connect(
   child: ChildProcess,
@@ -234,8 +269,15 @@ async function connect(
   })
 }
 
-it('answers session/new with the model and effort options of its script, as Claude Agent ACP builds them', async () => {
-  const { child } = await startAgent({ configOptions: { model: MODELS, effort: EFFORTS }, steps: [] })
+function current(options: { id: string; currentValue: unknown }[] | null | undefined): Record<string, unknown> {
+  return Object.fromEntries((options ?? []).map((option) => [option.id, option.currentValue]))
+}
+
+const NOTES_URL = 'http://127.0.0.1:9/mcp'
+const NOTES: McpServer = { type: 'http', name: 'notes', url: NOTES_URL, headers: [] }
+
+it('answers session/new with the config options of its script, as Claude Agent ACP builds them', async () => {
+  const { child } = await startAgent({ configOptions: { model: MODELS, effort: EFFORTS, others: OTHERS }, steps: [] })
 
   await connect(child, async (agent) => {
     const { configOptions } = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [] })
@@ -249,8 +291,8 @@ it('answers session/new with the model and effort options of its script, as Clau
         type: 'select',
         currentValue: 'default',
         options: [
-          { value: 'default', name: 'Default' },
-          { value: 'alpha', name: 'Alpha' },
+          { value: 'default', name: 'Default', description: 'Alpha' },
+          { value: 'alpha', name: 'Alpha', description: 'Alpha · For everyday tasks' },
           { value: 'beta', name: 'Beta' }
         ]
       },
@@ -266,33 +308,57 @@ it('answers session/new with the model and effort options of its script, as Clau
           { value: 'low', name: 'Low' },
           { value: 'high', name: 'High' }
         ]
+      },
+      {
+        id: 'ultracode',
+        name: 'Ultracode',
+        description: 'Dynamic workflows on every task, at any effort level',
+        category: 'model_config',
+        type: 'select',
+        currentValue: 'off',
+        options: [
+          { value: 'on', name: 'On' },
+          { value: 'off', name: 'Off' }
+        ]
+      },
+      {
+        id: 'mode',
+        name: 'Mode',
+        description: 'Session permission mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: 'default',
+        options: [
+          { value: 'default', name: 'Manual', description: 'Always ask before making changes' },
+          { value: 'plan', name: 'Plan', description: 'Create a plan before making changes' }
+        ]
       }
     ])
   })
 }, 30_000)
 
 it('records each config value that the client sets, and refuses an option or a value that the session does not have', async () => {
-  const { child, logPath } = await startAgent({ configOptions: { model: MODELS, effort: EFFORTS }, steps: [] })
+  const { child, logPath } = await startAgent({ configOptions: { model: MODELS, effort: EFFORTS, others: OTHERS }, steps: [] })
 
   await connect(child, async (agent) => {
     const { sessionId } = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [] })
     const set = (configId: string, value: string) =>
       agent.request(methods.agent.session.setConfigOption, { sessionId, configId, value })
-    const current = (options: { id: string; currentValue: unknown }[]) =>
-      Object.fromEntries(options.map((option) => [option.id, option.currentValue]))
 
-    expect(current((await set('model', 'alpha')).configOptions)).toEqual({ model: 'alpha', effort: 'default' })
-    expect(current((await set('effort', 'low')).configOptions)).toEqual({ model: 'alpha', effort: 'low' })
+    expect(current((await set('model', 'alpha')).configOptions)).toEqual({ model: 'alpha', effort: 'default', ultracode: 'off', mode: 'default' })
+    expect(current((await set('effort', 'low')).configOptions)).toEqual({ model: 'alpha', effort: 'low', ultracode: 'off', mode: 'default' })
+    expect(current((await set('mode', 'plan')).configOptions)).toEqual({ model: 'alpha', effort: 'low', ultracode: 'off', mode: 'plan' })
     await expect(set('model', 'gamma')).rejects.toMatchObject({ code: -32602 })
     await expect(set('speed', 'fast')).rejects.toMatchObject({ code: -32602 })
 
     const other = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [] })
-    expect(current(other.configOptions ?? [])).toEqual({ model: 'default', effort: 'default' })
+    expect(current(other.configOptions)).toEqual({ model: 'default', effort: 'default', ultracode: 'off', mode: 'default' })
 
     const sets = (await readFakeAgentLog(logPath)).filter((entry) => entry.type === 'setConfigOption')
     expect(sets).toEqual([
       { type: 'setConfigOption', sessionId, configId: 'model', value: 'alpha' },
-      { type: 'setConfigOption', sessionId, configId: 'effort', value: 'low' }
+      { type: 'setConfigOption', sessionId, configId: 'effort', value: 'low' },
+      { type: 'setConfigOption', sessionId, configId: 'mode', value: 'plan' }
     ])
   })
 }, 30_000)
@@ -318,7 +384,7 @@ it('resumes a session with a new server list, also in a new agent process, and r
     await agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text: 'again' }] })
     await expect(
       agent.request(methods.agent.session.resume, { sessionId: 'no-such-session', cwd: dir, mcpServers: servers })
-    ).rejects.toMatchObject({ code: -32002 })
+    ).rejects.toMatchObject({ code: -32002, data: { sessionId: 'no-such-session' } })
   })
 
   const log = await readFakeAgentLog(second.logPath)
@@ -335,17 +401,33 @@ it('resumes a session with a new server list, also in a new agent process, and r
   ])
 }, 30_000)
 
-it('resets model and effort to the defaults of the script at a resume, unless the resume sets them', async () => {
+it('resumes a session that never got a prompt only in the agent process that holds it', async () => {
+  const first = await startAgent({ steps: [] })
+  let sessionId = ''
+
+  await connect(first.child, async (agent) => {
+    ;({ sessionId } = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [] }))
+    await agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [NOTES] })
+  })
+  first.child.kill()
+  const second = await startAgent({ steps: [] })
+  await connect(second.child, async (agent) => {
+    await expect(agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [NOTES] })).rejects.toMatchObject({
+      code: -32002,
+      data: { sessionId }
+    })
+  })
+}, 30_000)
+
+it('at a resume with another server list, resets model and effort to the defaults of the script, unless the resume sets them', async () => {
   const { child, logPath } = await startAgent({ configOptions: { model: MODELS, effort: EFFORTS }, steps: [] })
 
   await connect(child, async (agent) => {
     const { sessionId } = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [] })
-    const current = (options: { id: string; currentValue: unknown }[] | null | undefined) =>
-      Object.fromEntries((options ?? []).map((option) => [option.id, option.currentValue]))
     await agent.request(methods.agent.session.setConfigOption, { sessionId, configId: 'model', value: 'alpha' })
     await agent.request(methods.agent.session.setConfigOption, { sessionId, configId: 'effort', value: 'low' })
 
-    const plain = await agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [] })
+    const plain = await agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [NOTES] })
     expect(current(plain.configOptions)).toEqual({ model: 'default', effort: 'default' })
 
     // `configOptions` of session/resume is unstable in ACP, so the stable request type leaves it out.
@@ -364,7 +446,7 @@ it('resets model and effort to the defaults of the script at a resume, unless th
 
     const resumes = (await readFakeAgentLog(logPath)).filter((entry) => entry.type === 'resumeSession')
     expect(resumes).toEqual([
-      { type: 'resumeSession', sessionId, cwd: dir, mcpServers: [] },
+      { type: 'resumeSession', sessionId, cwd: dir, mcpServers: [{ name: 'notes', url: NOTES_URL }] },
       {
         type: 'resumeSession',
         sessionId,
@@ -379,10 +461,85 @@ it('resets model and effort to the defaults of the script at a resume, unless th
   })
 }, 30_000)
 
-it('sends the usage report of the script as the last update of a turn', async () => {
+it('keeps the running turn, model and effort at a resume with the same server list, and cancels the turn at a resume with another list', async () => {
+  const { child } = await startAgent({
+    configOptions: { model: MODELS, effort: EFFORTS },
+    steps: [
+      { type: 'say', text: 'Working.' },
+      { type: 'wait', ms: 20_000 },
+      { type: 'say', text: 'Never streams.' },
+      { type: 'end' }
+    ]
+  })
+
+  await connect(child, async (agent, updates) => {
+    const { sessionId } = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [NOTES] })
+    await agent.request(methods.agent.session.setConfigOption, { sessionId, configId: 'model', value: 'alpha' })
+    await agent.request(methods.agent.session.setConfigOption, { sessionId, configId: 'effort', value: 'low' })
+    const answers: string[] = []
+    const turn = agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text: 'work' }] })
+    void turn.then(({ stopReason }) => answers.push(`prompt: ${stopReason}`))
+    await expect.poll(() => updates.length).toBeGreaterThan(0)
+
+    const same = await agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [{ ...NOTES }] })
+    answers.push('resume with the same list')
+    expect(current(same.configOptions)).toEqual({ model: 'alpha', effort: 'low' })
+
+    const other = await agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [] })
+    answers.push('resume with another list')
+    expect(current(other.configOptions)).toEqual({ model: 'default', effort: 'default' })
+
+    expect(await turn).toEqual({ stopReason: 'cancelled' })
+    expect(answers).toEqual(['resume with the same list', 'prompt: cancelled', 'resume with another list'])
+    const text = updates.flatMap((update) =>
+      update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text' ? [update.content.text] : []
+    )
+    expect(text.join('')).toBe('Working.')
+  })
+}, 30_000)
+
+it('logs the _meta of session/new and of session/resume', async () => {
+  const { child, logPath } = await startAgent({ steps: [] })
+  const meta = (allowedTools: string[]) => ({ claudeCode: { options: { tools: [], allowedTools } } })
+
+  await connect(child, async (agent) => {
+    const { sessionId } = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [], _meta: meta(['mcp__ultra']) })
+    await agent.request(methods.agent.session.resume, {
+      sessionId,
+      cwd: dir,
+      mcpServers: [NOTES],
+      _meta: meta(['mcp__ultra', 'mcp__notes'])
+    })
+
+    const sessions = (await readFakeAgentLog(logPath)).filter((entry) => entry.type === 'newSession' || entry.type === 'resumeSession')
+    expect(sessions).toEqual([
+      expect.objectContaining({ type: 'newSession', sessionId, meta: meta(['mcp__ultra']) }),
+      expect.objectContaining({ type: 'resumeSession', sessionId, meta: meta(['mcp__ultra', 'mcp__notes']) })
+    ])
+  })
+}, 30_000)
+
+it('at a resume with other session options in _meta and the same server list, resets model and effort', async () => {
+  const { child } = await startAgent({ configOptions: { model: MODELS, effort: EFFORTS }, steps: [] })
+  const meta = (allowedTools: string[]) => ({ claudeCode: { options: { allowedTools } } })
+
+  await connect(child, async (agent) => {
+    const { sessionId } = await agent.request(methods.agent.session.new, { cwd: dir, mcpServers: [], _meta: meta([]) })
+    await agent.request(methods.agent.session.setConfigOption, { sessionId, configId: 'model', value: 'alpha' })
+
+    const same = await agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [], _meta: meta([]) })
+    expect(current(same.configOptions)).toEqual({ model: 'alpha', effort: 'default' })
+    const other = await agent.request(methods.agent.session.resume, { sessionId, cwd: dir, mcpServers: [], _meta: meta(['mcp__notes']) })
+    expect(current(other.configOptions)).toEqual({ model: 'default', effort: 'default' })
+  })
+}, 30_000)
+
+it('sends a usage report with no cost at each usage step of a turn, and the report of the end step as the last update', async () => {
   const { child } = await startAgent({
     steps: [
       { type: 'say', text: 'Counted.' },
+      { type: 'usage', used: 30_000, size: 200_000 },
+      { type: 'say', text: 'More.' },
       { type: 'end', usage: { used: 76_000, size: 200_000, costUsd: 0.25 } },
       { type: 'say', text: 'No report.' },
       { type: 'end' }
@@ -395,13 +552,16 @@ it('sends the usage report of the script as the last update of a turn', async ()
       agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text }] })
 
     await prompt('first')
-    expect(updates.at(0)?.sessionUpdate).toBe('agent_message_chunk')
-    expect(updates.at(-1)).toEqual({
-      sessionUpdate: 'usage_update',
-      used: 76_000,
-      size: 200_000,
-      cost: { amount: 0.25, currency: 'USD' }
-    })
+    const reports = updates.flatMap((update, index) => (update.sessionUpdate === 'usage_update' ? [{ index, update }] : []))
+    expect(reports.map(({ update }) => update)).toEqual([
+      { sessionUpdate: 'usage_update', used: 30_000, size: 200_000 },
+      { sessionUpdate: 'usage_update', used: 76_000, size: 200_000, cost: { amount: 0.25, currency: 'USD' } }
+    ])
+    expect(reports[0]!.update).not.toHaveProperty('cost')
+    const kinds = updates.map((update) => update.sessionUpdate)
+    expect(kinds.slice(0, reports[0]!.index)).toContain('agent_message_chunk')
+    expect(kinds.slice(reports[0]!.index + 1, -1)).toContain('agent_message_chunk')
+    expect(reports[1]!.index).toBe(updates.length - 1)
 
     updates.length = 0
     await prompt('second')
