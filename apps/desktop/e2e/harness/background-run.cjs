@@ -1,7 +1,6 @@
 // Loaded with `electron -r` into the real app, without Playwright: Playwright
 // starts an app with the switches that turn background throttling off.
 const { app, BrowserWindow } = require('electron')
-const { execFileSync } = require('node:child_process')
 const servers = require('./local-servers.cjs')
 
 const TEN_TIMERS = `async () => {
@@ -59,9 +58,8 @@ async function run() {
   }
 
   const before = { plain: await measure('plain'), 'hidden-again': await measure('hidden-again') }
+  // The test run keeps the app in the background, so the window has no focus and needs no other app in front.
   window.minimize()
-  await pause(1_000)
-  execFileSync('open', ['-a', 'Finder'])
   await pause(1_000)
   const atStart = state()
   const waitBegan = performance.now()
