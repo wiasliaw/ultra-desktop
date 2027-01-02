@@ -1,5 +1,5 @@
 import type { ElectronApplication, Page } from '@playwright/test'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -129,12 +129,20 @@ export const inServerPage = (app: ElectronApplication, script: string): Promise<
 export function limitAppMemory(app: ElectronApplication, allMb = 2048): void {
   const main = app.process()
   const began = Date.now()
+  let checking = false
   const timer = setInterval(() => {
-    const processes = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
-    const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, parent]) => pid === main.pid || parent === main.pid)
-    const mb = ofApp.reduce((sum, [, , kb]) => sum + kb! / 1024, 0)
-    const mainMb = (ofApp.find(([pid]) => pid === main.pid)?.[2] ?? 0) / 1024
-    if (mainMb > 2048 || mb > allMb || Date.now() - began > 60_000) main.kill('SIGKILL')
+    if (checking) return
+    checking = true
+    // Not execFileSync: the tests time the answers of the app in this process, and it must not stop while ps runs.
+    execFile('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }, (error, stdout) => {
+      checking = false
+      if (error) throw error
+      const processes = stdout.trim().split('\n')
+      const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, parent]) => pid === main.pid || parent === main.pid)
+      const mb = ofApp.reduce((sum, [, , kb]) => sum + kb! / 1024, 0)
+      const mainMb = (ofApp.find(([pid]) => pid === main.pid)?.[2] ?? 0) / 1024
+      if (mainMb > 2048 || mb > allMb || Date.now() - began > 60_000) main.kill('SIGKILL')
+    })
   }, 200)
   main.once('exit', () => clearInterval(timer))
 }
