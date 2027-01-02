@@ -492,7 +492,15 @@ describe('resumeAgentSession', () => {
     expect(await resumed.prompt('call the second server', ignore)).toEqual({ stopReason: 'end_turn' })
 
     expect(await logEntries('resumeSession')).toMatchObject([
-      { sessionId: first.sessionId, cwd: dir, mcpServers: [{ name: 'gateway', url: gateway().url }, { name: 'second', url: second.url }] }
+      {
+        sessionId: first.sessionId,
+        cwd: dir,
+        mcpServers: [
+          { name: 'gateway', url: gateway().url },
+          { name: 'second', url: second.url }
+        ],
+        meta: { vendor: { tools: [] } }
+      }
     ])
     expect(await logEntries('callTool')).toMatchObject([{ server: 'second', result: { content: [{ type: 'text', text: 'gateway echo: hi' }] } }])
     const [newPid, resumedPid] = (await logEntries('initialize')).map((entry) => entry.pid)
