@@ -26,6 +26,9 @@ let scriptCount: number
 let events: SessionEvent[]
 let store: SessionStore
 let service: SessionService
+/** Each agent start waits for this gate, so a test can act while the agent starts. */
+let agentGate: Promise<void>
+let onAgentResolved: () => void
 
 const gateway = {
   list: async () => connectors,
@@ -63,6 +66,8 @@ function startService(): SessionService {
     gateway,
     hostTools,
     resolveAgent: async () => {
+      await agentGate
+      onAgentResolved()
       const scriptPath = scripts.shift() ?? join(sandbox, 'default-script.json')
       return { id: 'fake-agent', ...fakeAgentCommand({ scriptPath, logPath }) }
     },
@@ -89,6 +94,8 @@ beforeEach(async () => {
   scripts = []
   scriptCount = 0
   events = []
+  agentGate = Promise.resolve()
+  onAgentResolved = () => undefined
   store = createSessionStore({ userDataDir })
   service = startService()
 })
@@ -202,6 +209,39 @@ describe('sessions that run at the same time', () => {
     await untilIdle(b.summary.id)
     expect(connectorCalls).toHaveLength(2)
     expect(textsOf(screenB().items)).toEqual(['Write one note', 'B done.'])
+  })
+})
+
+describe('while the agent starts', () => {
+  it('Stop keeps the message and sends no prompt, and the next message starts the turn', async () => {
+    let release = () => undefined as void
+    agentGate = new Promise((resolve) => (release = resolve))
+    const view = await service.create('Hello')
+    expect(view.chat).toMatchObject({ status: 'starting', items: [{ kind: 'user', text: 'Hello' }] })
+
+    await service.stop(view.summary.id)
+    release()
+    await untilIdle(view.summary.id)
+    expect(await logOf('prompt')).toEqual([])
+    expect(textsOf(await stored(view.summary.id))).toEqual(['Hello'])
+
+    await service.send(view.summary.id, 'Hello after all')
+    expect(textsOf(await stored(view.summary.id))).toEqual(['Hello', 'Hello after all', 'Hello.'])
+  })
+
+  it('the quit of the app resolves after the agent process is gone, and sends no prompt', async () => {
+    const closes: Promise<void>[] = []
+    // A timer runs after the service went on to start the process.
+    onAgentResolved = () => setTimeout(() => closes.push(service.close(), service.close()), 0)
+    const view = await service.create('Hello')
+
+    await vi.waitFor(() => expect(closes).toHaveLength(2))
+    await Promise.all(closes)
+    const pids = await agentPids()
+    expect(pids).toHaveLength(1)
+    expect(pids.filter(isAlive)).toEqual([])
+    expect(await logOf('prompt')).toEqual([])
+    expect(textsOf(await stored(view.summary.id))).toEqual(['Hello'])
   })
 })
 
