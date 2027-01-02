@@ -41,12 +41,15 @@ export function AppShell({
   title,
   headerActions,
   panel,
+  panelHidden = false,
   children
 }: {
   sidebar: ReactNode
   title?: string
   headerActions?: ReactNode
+  /** The right column. While hidden, it stays mounted and keeps its width. */
   panel?: ReactNode
+  panelHidden?: boolean
   children: ReactNode
 }) {
   const [collapsed, setCollapsed] = usePersistentState('shell.sidebar-collapsed', false)
@@ -55,6 +58,7 @@ export function AppShell({
   const showButton = useRef<HTMLButtonElement>(null)
   const hideButton = useRef<HTMLButtonElement>(null)
   const toggled = useRef(false)
+  const panelShown = Boolean(panel) && !panelHidden
 
   // The button that the user pressed leaves the page. After a key press,
   // focus moves to the button that undoes the action. After a mouse click it
@@ -89,9 +93,9 @@ export function AppShell({
             <ResizableHandle aria-label="Resize sidebar" className="app-no-drag" />
           </>
         )}
-        <ResizablePanel id="content" minSize={panel ? MIDDLE_MIN + BORDER + RIGHT.min : MIDDLE_MIN}>
+        <ResizablePanel id="content" minSize={panelShown ? MIDDLE_MIN + BORDER + RIGHT.min : MIDDLE_MIN}>
           <ResizablePanelGroup id="content-columns" onLayoutChanged={right.onLayoutChanged}>
-            <ResizablePanel id="middle" minSize={MIDDLE_MIN}>
+            <ResizablePanel id="middle" minSize={MIDDLE_MIN} data-fill={panel && panelHidden ? '' : undefined}>
               <main className="flex h-full flex-col">
                 <header
                   className={cn('app-drag flex h-12 shrink-0 items-center gap-2 pr-3', collapsed ? 'pl-[84px]' : 'pl-4')}
@@ -109,13 +113,14 @@ export function AppShell({
             </ResizablePanel>
             {panel && (
               <>
-                <ResizableHandle aria-label="Resize panel" className="app-no-drag" />
+                <ResizableHandle aria-label="Resize panel" className="app-no-drag" hidden={panelHidden} />
                 <ResizablePanel
                   id="right"
                   panelRef={right.panel}
                   defaultSize={right.width}
                   minSize={RIGHT.min}
                   groupResizeBehavior="preserve-pixel-size"
+                  hidden={panelHidden}
                 >
                   {panel}
                 </ResizablePanel>

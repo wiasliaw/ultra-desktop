@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Activity, useEffect, useState } from 'react'
 import { ArtifactPanel } from '@/components/artifacts/ArtifactPanel'
 import { ArtifactsPage } from '@/components/artifacts/ArtifactsPage'
 import { ChatView } from '@/components/chat/ChatView'
@@ -41,13 +41,15 @@ export function App() {
     setView('session')
   }
 
+  // Each view stays mounted while another one is on the screen, so a view
+  // switch keeps typed text, an open artifact and an authorization in progress.
+  const mode = (name: View) => (view === name ? 'visible' : 'hidden')
+
   return (
     <AppShell
       title={title}
-      panel={
-        view === 'session' &&
-        artifacts.current && <ArtifactPanel artifact={artifacts.current} onApprove={artifacts.approve} onClose={artifacts.close} />
-      }
+      panel={artifacts.current && <ArtifactPanel artifact={artifacts.current} onApprove={artifacts.approve} onClose={artifacts.close} />}
+      panelHidden={view !== 'session'}
       sidebar={
         <Navigation
           view={view}
@@ -57,21 +59,26 @@ export function App() {
         />
       }
     >
-      {view === 'artifacts' ? (
+      <Activity mode={mode('session')}>
+        {status === null ? (
+          <p role="status" className="flex flex-1 items-center justify-center pb-16 text-[13px] text-muted-foreground">
+            Checking your AI account
+          </p>
+        ) : status === 'ready' ? (
+          <ChatView chat={chat} empty={<Welcome hasConnectors={connectors.length > 0} />} onOpenArtifact={artifacts.open} />
+        ) : (
+          <ClaudeGuide status={status} onCheckAgain={check} />
+        )}
+      </Activity>
+      <Activity mode={mode('artifacts')}>
         <ArtifactsPage entries={artifacts.entries} openId={artifacts.current?.id} onOpen={openArtifact} onRemove={(id) => void artifacts.remove(id)} />
-      ) : view === 'connectors' ? (
+      </Activity>
+      <Activity mode={mode('connectors')}>
         <ConnectorsPage connectors={connectors} />
-      ) : view === 'settings' ? (
+      </Activity>
+      <Activity mode={mode('settings')}>
         <SettingsPage />
-      ) : status === null ? (
-        <p role="status" className="flex flex-1 items-center justify-center pb-16 text-[13px] text-muted-foreground">
-          Checking your AI account
-        </p>
-      ) : status === 'ready' ? (
-        <ChatView chat={chat} empty={<Welcome hasConnectors={connectors.length > 0} />} onOpenArtifact={artifacts.open} />
-      ) : (
-        <ClaudeGuide status={status} onCheckAgain={check} />
-      )}
+      </Activity>
     </AppShell>
   )
 }
