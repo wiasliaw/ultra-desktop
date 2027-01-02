@@ -1,6 +1,6 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { buildArtifact, frameOf, panelOf } from './artifact-helpers'
-import { addConnector, approveAuthorizationInBrowser, expect, noteTools, openPage, readyClaude, send, sidebarOf, test, type FakeAgent } from './fixtures'
+import { addConnector, approveAuthorizationInBrowser, expect, leaveAuthorizationPending, noteTools, openPage, openSession, readyClaude, send, sidebarOf, test, type FakeAgent } from './fixtures'
 
 test.use({ claude: readyClaude })
 
@@ -160,6 +160,46 @@ test.describe('Views of the middle column', () => {
     await expect(messages.getByText('Hello back.')).toBeVisible()
     for (const name of PAGES) await expect(sidebar.getByRole('button', { name, exact: true })).not.toHaveAttribute('aria-current')
     await expect(row).toHaveAttribute('aria-current', 'page')
+  })
+
+  test('a draft in the message box is still there after a page', async ({ window, agent }) => {
+    await agent.script([{ type: 'say', text: 'Hello back.' }, { type: 'end' }])
+    await send(window, 'Hello')
+    await expect(window.getByRole('log', { name: 'Messages' }).getByText('Hello back.')).toBeVisible()
+    const box = window.getByRole('textbox', { name: 'Message to the agent' })
+    await box.fill('A draft')
+
+    await openPage(window, 'Settings')
+    await sidebarOf(window).getByRole('list', { name: 'Sessions' }).getByRole('button', { name: 'Hello', exact: true }).click()
+    await expect(box).toHaveValue('A draft')
+  })
+
+  test('text in an artifact form is still there after a page, and the page hides the right column', async ({ window, agent }) => {
+    await buildArtifact(window, agent, { title: 'Form', html: '<label>Title <input name="title"></label>', tools: [] })
+    const field = frameOf(window).getByRole('textbox', { name: 'Title' })
+    await field.fill('Half typed')
+
+    await openPage(window, 'Artifacts')
+    await expect(panelOf(window)).toHaveCount(0)
+    await expect(window.getByRole('separator', { name: 'Resize panel' })).toHaveCount(0)
+    expect((await box(window.getByRole('main'))).right).toBe(await window.evaluate(() => document.documentElement.clientWidth))
+
+    await sidebarOf(window).getByRole('list', { name: 'Sessions' }).getByRole('button', { name: 'Build Form', exact: true }).click()
+    await expect(field).toHaveValue('Half typed')
+  })
+
+  test('an authorization in progress on the Connectors page is still there after a session', async ({ electronApp, window, startMcpServer }) => {
+    const notes = await startMcpServer({ name: 'notes', title: 'Notes', tools: noteTools() })
+    await leaveAuthorizationPending(electronApp)
+    await addConnector(window, notes.mcpUrl)
+    const form = window.getByRole('form', { name: 'Add a connector' })
+    await expect(form.getByRole('status')).toHaveText('Finish the authorization in your browser.')
+
+    await openSession(window)
+    await openPage(window, 'Connectors')
+    await expect(form.getByRole('button', { name: 'Cancel' })).toBeVisible()
+    await form.getByRole('button', { name: 'Cancel' }).click()
+    await expect(form.getByRole('alert')).toHaveText('The authorization was cancelled.')
   })
 })
 
