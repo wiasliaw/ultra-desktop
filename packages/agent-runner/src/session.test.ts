@@ -78,9 +78,9 @@ async function start(
   return session
 }
 
-async function startFakeAgent(script: FakeAgentScript, sessionMeta?: Record<string, unknown>): Promise<AgentSession> {
+async function startFakeAgent(steps: FakeAgentScript['steps'], sessionMeta?: Record<string, unknown>): Promise<AgentSession> {
   const scriptPath = join(dir, 'script.json')
-  await writeFile(scriptPath, JSON.stringify(script))
+  await writeFile(scriptPath, JSON.stringify({ steps } satisfies FakeAgentScript))
   return start({ id: 'fake', ...fakeAgentCommand({ scriptPath, logPath: join(dir, 'log.jsonl') }), sessionMeta })
 }
 

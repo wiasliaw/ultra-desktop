@@ -9,7 +9,7 @@ import { expect, it } from 'vitest'
 it('starts the fake ACP agent from the command that the testing export returns', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fake-agent-command-'))
   const scriptPath = join(dir, 'script.json')
-  await writeFile(scriptPath, '[]')
+  await writeFile(scriptPath, '{"steps":[]}')
   const { command, args, env } = fakeAgentCommand({ scriptPath, logPath: join(dir, 'log.jsonl') })
   const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] })
   try {

@@ -30,7 +30,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'chat-service-'))
   logPath = join(dir, 'log.jsonl')
   const scriptPath = join(dir, 'script.json')
-  const script: FakeAgentScript = [{ type: 'say', text: 'Hello.' }, { type: 'end' }, { type: 'say', text: 'Hello again.' }, { type: 'end' }]
+  const script: FakeAgentScript = { steps: [{ type: 'say', text: 'Hello.' }, { type: 'end' }, { type: 'say', text: 'Hello again.' }, { type: 'end' }] }
   await writeFile(scriptPath, JSON.stringify(script))
   await writeFile(logPath, '')
   agent = { id: 'fake-agent', ...fakeAgentCommand({ scriptPath, logPath }) }

@@ -2,6 +2,8 @@ import type { ClientCapabilities, ContentBlock, RequestPermissionOutcome } from 
 import { appendFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
+export type InitialConfigOption = { configId: string; value: string }
+
 export type FakeAgentLogEntry =
   | { type: 'initialize'; pid: number; clientCapabilities?: ClientCapabilities }
   | {
@@ -11,6 +13,14 @@ export type FakeAgentLogEntry =
       mcpServers: { name: string; url?: string }[]
       meta?: Record<string, unknown> | null
     }
+  | {
+      type: 'resumeSession'
+      sessionId: string
+      cwd: string
+      mcpServers: { name: string; url?: string }[]
+      configOptions?: InitialConfigOption[]
+    }
+  | { type: 'setConfigOption'; sessionId: string; configId: string; value: string }
   | { type: 'prompt'; sessionId: string; prompt: ContentBlock[] }
   | { type: 'cancel'; sessionId: string }
   | ({ type: 'callTool'; sessionId: string; server: string; tool: string; arguments?: Record<string, unknown> } & (
