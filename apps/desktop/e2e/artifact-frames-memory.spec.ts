@@ -155,6 +155,7 @@ test('prints the memory of 1, 5 and 10 artifact frames', async ({ electronApp, w
       await page.waitForTimeout(SETTLE_MS)
       const sample = await measure(app, page.url(), test.info().outputPath('footprint.json'))
       expect(sample.frames).toBe(frames)
+      expect(sample.frameProcesses).toBe(frames)
       samples.get(frames)!.push(sample)
       const both = (memory: Memory) => `${mb(memory.footprintMb)} footprint, ${mb(memory.rssMb)} RSS`
       console.log(

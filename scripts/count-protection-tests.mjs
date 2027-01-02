@@ -4,10 +4,12 @@
 //
 //   node scripts/count-protection-tests.mjs                 print the list and the count
 //   node scripts/count-protection-tests.mjs --write <file>  also write the list as Markdown to <file>
-//   node scripts/count-protection-tests.mjs --check <file>  fail when a test of the list in <file> is gone
+//   node scripts/count-protection-tests.mjs --check <file>  fail when a test of the list in <file> is gone or skipped
 //
-// The unit tests run (vitest JSON reporter), so a parameterized case counts once for each case and the list
-// shows its status. The e2e specs are only listed (`playwright test --list`): their result comes from CI.
+// The unit tests run (vitest JSON reporter), so a parameterized case counts once for each case, and a test counts
+// only when it passes. The e2e specs are only listed (`playwright test --list`): their result comes from CI. An e2e
+// test counts when it is not marked to skip: `test.skip`, `test.fixme` and a skip condition that holds at load time
+// mark it. A skip inside the body of a test shows only in a run.
 
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -31,8 +33,8 @@ const RULES = [
   {
     area: CREDENTIALS,
     file: 'packages/mcp-gateway/src/gateway.test.ts',
-    names: /^tokens > |credentials to another URL|without tokens|no token request|authorization URL that is not https|leaves no credentials|its credentials on remove/,
-    why: 'Tokens of a connector reach no value, log line or error, go to no other URL, and leave with the connector. The OAuth flow checks its state and its URL.'
+    names: /^tokens > |credentials to another URL|without tokens|no token request|authorization URL that is not https|leaves no credentials|its credentials on remove|^add > rejects (http:\/\/example\.com\/mcp|https:\/\/user:password@example\.com\/mcp) as invalid_url/,
+    why: 'Tokens of a connector reach no value, log line or error, go to no other URL, and leave with the connector. The OAuth flow checks its state and its URL. A connector URL is https or loopback, so a token never goes in plain text, and it holds no password.'
   },
   {
     area: CREDENTIALS,
@@ -68,6 +70,12 @@ const RULES = [
     file: 'apps/desktop/src/main/safe-storage-secret-store.test.ts',
     names: /encrypted bytes|refuses to write/,
     why: 'The secret store writes only encrypted bytes and refuses to write without OS encryption.'
+  },
+  {
+    area: CREDENTIALS,
+    file: 'apps/desktop/src/main/connector-list-store.test.ts',
+    names: /an http URL to another computer|a password in a URL/,
+    why: 'The connector list loads no http URL to another computer, over which a token would go in plain text, and no password in a URL.'
   },
   {
     area: CREDENTIALS,
@@ -145,8 +153,8 @@ const RULES = [
   {
     area: WALLS,
     file: 'apps/desktop/src/main/server-service.test.ts',
-    names: /^files that are not a server > (reads and writes nothing|does not treat|stores a new server beside)|refuses an id from the agent|upstream tool of another local server/,
-    why: 'The server store touches nothing for an id that is not a server id, the agent cannot choose an id, and a local server cannot call another one.'
+    names: /^files that are not a server > (reads and writes nothing|does not treat|stores a new server beside)|refuses an id from the agent|^server_create > gives a safe id|upstream tool of another local server/,
+    why: 'The server store touches nothing for an id that is not a server id, the agent cannot choose an id, a new server gets an id that cannot pass for the host server, a connector or a path, and a local server cannot call another one.'
   },
   {
     area: WALLS,
@@ -266,7 +274,8 @@ function e2eTests() {
   const walk = (suite, titles) => {
     for (const child of suite.suites ?? []) walk(child, [...titles, child.title])
     for (const spec of suite.specs ?? []) {
-      tests.push({ file: `${E2E_DIR}/${spec.file}`, line: spec.line, name: [...titles, spec.title].join(' > '), status: 'listed' })
+      const expected = spec.tests.find((test) => test.expectedStatus !== 'passed')?.expectedStatus
+      tests.push({ file: `${E2E_DIR}/${spec.file}`, line: spec.line, name: [...titles, spec.title].join(' > '), status: expected ?? 'listed' })
     }
   }
   for (const file of report.suites) walk(file, [])
@@ -282,6 +291,8 @@ function protectionTests(tests) {
   return rules
 }
 
+/** A unit test counts when it passes, an e2e test when it is listed and not marked to skip. */
+const counts = (test) => test.status === 'passed' || test.status === 'listed'
 const cell = (text) => text.replaceAll('|', '\\|')
 const key = (file, name) => `${file}\n${name}`
 
@@ -291,21 +302,21 @@ function markdown(rules, total) {
     '',
     'Written by `node scripts/count-protection-tests.mjs --write <this file>`. Do not edit by hand.',
     '',
-    `Count: ${total.all} (${total.unit} unit tests, ${total.e2e} e2e tests). Unit tests that fail: ${total.failed}. The e2e result comes from CI.`,
+    `Count: ${total.all} (${total.unit} unit tests, ${total.e2e} e2e tests). Tests that match a rule and do not count because they fail or skip: ${total.notCounted}. The e2e result comes from CI.`,
     '',
     '## Rules',
     '',
-    'A test counts when its file is in this table and its full name (describe titles and title, joined with " > ") matches the pattern. "All" counts every test of the file. A pattern that starts with `^` takes a whole describe block whose topic is a protection. A parameterized unit test counts once for each case. The rules pick tests that fail when their protection breaks. Tests of resource limits (floods, memory, the watchdog, time limits), of input validation and of atomic writes do not count: they keep the app running, not the walls closed.',
+    'A test counts when its file is in this table and its full name (describe titles and title, joined with " > ") matches the pattern. "All" counts every test of the file. A pattern that starts with `^` takes a whole describe block whose topic is a protection. A parameterized unit test counts once for each case. A unit test counts only when it passes. An e2e test counts only when it is not marked to skip. The rules pick tests that fail when their protection breaks. Tests of resource limits (floods, memory, the watchdog, time limits), of atomic writes and of input validation do not count: they keep the app running, not the walls closed. Input validation counts only where it guards a credential or a wall: a connector URL with no plain http to another computer and no password, and a server id that cannot pass for another server or name a path.',
     '',
     '| Area | File | Pattern | Tests | Why |',
     '|---|---|---|---|---|',
-    ...rules.map((rule) => `| ${rule.area} | \`${rule.file}\` | ${rule.names ? `\`${cell(rule.names.source)}\`` : 'All'} | ${rule.tests.length} | ${rule.why} |`),
+    ...rules.map((rule) => `| ${rule.area} | \`${rule.file}\` | ${rule.names ? `\`${cell(rule.names.source)}\`` : 'All'} | ${rule.tests.filter(counts).length} | ${rule.why} |`),
     '',
     '## Tests',
     '',
     '| Area | File | Line | Test |',
     '|---|---|---|---|',
-    ...rules.flatMap((rule) => rule.tests.map((test) => `| ${rule.area} | \`${test.file}\` | ${test.line ?? ''} | ${cell(test.name)} |`)),
+    ...rules.flatMap((rule) => rule.tests.filter(counts).map((test) => `| ${rule.area} | \`${test.file}\` | ${test.line ?? ''} | ${cell(test.name)} |`)),
     ''
   ]
   return lines.join('\n')
@@ -332,26 +343,29 @@ try {
 }
 
 const found = rules.flatMap((rule) => rule.tests)
+const counted = found.filter(counts)
+const notCounted = found.filter((test) => !counts(test))
 const total = {
-  all: found.length,
-  unit: found.filter((test) => test.status !== 'listed').length,
-  e2e: found.filter((test) => test.status === 'listed').length,
-  failed: found.filter((test) => test.status === 'failed').length
+  all: counted.length,
+  unit: counted.filter((test) => test.status === 'passed').length,
+  e2e: counted.filter((test) => test.status === 'listed').length,
+  notCounted: notCounted.length
 }
 for (const test of found) console.log(`${test.file}:${test.line ?? '?'}  ${test.name}  [${test.status}]`)
-console.log(`protection tests: ${total.all} (unit ${total.unit}, e2e ${total.e2e}), unit failures: ${total.failed}`)
+for (const test of notCounted) console.log(`not counted, ${test.status}: ${test.file}  ${test.name}`)
+console.log(`protection tests: ${total.all} (unit ${total.unit}, e2e ${total.e2e}), not counted because they fail or skip: ${total.notCounted}`)
 
-let exitCode = total.failed > 0 ? 1 : 0
+let exitCode = total.notCounted > 0 ? 1 : 0
 for (const rule of rules.filter((candidate) => candidate.tests.length === 0)) {
   console.log(`rule matches no test: ${rule.file} ${rule.names ?? 'All'}`)
   exitCode = 1
 }
 if (mode === '--write') writeFileSync(path, markdown(rules, total))
 if (mode === '--check') {
-  const current = new Set(found.map((test) => key(test.file, test.name)))
+  const current = new Set(counted.map((test) => key(test.file, test.name)))
   const missing = listedTests(path).filter((entry) => !current.has(entry))
-  for (const entry of missing) console.log(`missing: ${entry.replace('\n', '  ')}`)
-  console.log(`missing tests of ${relative(ROOT, path)}: ${missing.length}`)
+  for (const entry of missing) console.log(`missing or not counted: ${entry.replace('\n', '  ')}`)
+  console.log(`tests of ${relative(ROOT, path)} that are missing or not counted: ${missing.length}`)
   if (missing.length > 0) exitCode = 1
 }
 process.exit(exitCode)

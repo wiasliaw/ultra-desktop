@@ -19,7 +19,8 @@ import { z } from 'zod'
 import { appendFakeAgentLog, readFakeAgentLog, type InitialConfigOption } from './log.ts'
 import { parseFakeAgentScript, type Turn, type TurnStep } from './script.ts'
 
-type Session = { mcpServers: McpServer[]; configOptions: SessionConfigOption[]; activeTurn?: AbortController }
+type RunningTurn = { abort: AbortController; played: Promise<void> }
+type Session = { fingerprint: string; mcpServers: McpServer[]; configOptions: SessionConfigOption[]; turn?: RunningTurn }
 
 const PERMISSION_OPTIONS: PermissionOption[] = [
   { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
@@ -47,11 +48,11 @@ const sessions = new Map<string, Session>()
 let nextTurn = 0
 let nextToolCallId = 1
 
-// The two options as Claude Agent ACP 0.118.0 builds them, in its order: model, then effort
-// (dist/session-config-options.js:86-93). The model option: dist/session-model.js:278-291. The effort
-// option, whose list starts with a "Default" entry: dist/session-effort.js:139-160.
+// The options as Claude Agent ACP 0.118.0 builds them, in its order: model, effort, then the others, such as
+// ultracode and mode (dist/session-config-options.js:86-93). The model option: dist/session-model.js:278-291. The
+// effort option, whose list starts with a "Default" entry: dist/session-effort.js:139-160.
 function scriptedConfigOptions(): SessionConfigOption[] {
-  const { model, effort } = script.configOptions ?? {}
+  const { model, effort, others = [] } = script.configOptions ?? {}
   return [
     ...(model
       ? [{ id: 'model', name: 'Model', description: 'AI model to use', category: 'model', type: 'select' as const, ...model }]
@@ -67,7 +68,8 @@ function scriptedConfigOptions(): SessionConfigOption[] {
             ...effort
           }
         ]
-      : [])
+      : []),
+    ...others.map((option) => ({ type: 'select' as const, ...option }))
   ]
 }
 
@@ -92,7 +94,8 @@ const resumeRequest = z.object({
   sessionId: z.string(),
   cwd: z.string(),
   mcpServers: z.array(z.custom<McpServer>()).default([]),
-  configOptions: z.array(z.object({ configId: z.string(), value: z.union([z.string(), z.boolean()]) })).optional()
+  configOptions: z.array(z.object({ configId: z.string(), value: z.union([z.string(), z.boolean()]) })).optional(),
+  _meta: z.record(z.string(), z.unknown()).nullish()
 })
 
 function applyInitialConfigOptions(
@@ -117,8 +120,43 @@ function loggedServers(mcpServers: McpServer[]): { name: string; url?: string }[
   return mcpServers.map((server) => ({ name: server.name, url: 'url' in server ? server.url : undefined }))
 }
 
-async function createdEarlier(sessionId: string): Promise<boolean> {
-  return (await readFakeAgentLog(logPath)).some((entry) => entry.type === 'newSession' && entry.sessionId === sessionId)
+// A JSON value with the keys of each object sorted, as dist/v1/session-fingerprint.js:94-108 builds it.
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonical)
+  }
+  if (value === null || typeof value !== 'object') {
+    return value
+  }
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonical((value as Record<string, unknown>)[key])])
+  )
+}
+
+// Claude Agent ACP 0.118.0 keeps a held session for a resume with the same fingerprint: the cwd, the MCP servers
+// sorted by name, and the session options in `_meta` (dist/v1/session-fingerprint.js:116-131). The fake agent
+// compares all of `_meta`.
+function fingerprintOf(params: { cwd: string; mcpServers: McpServer[]; _meta?: Record<string, unknown> | null }): string {
+  const mcpServers = [...params.mcpServers].sort((a, b) => a.name.localeCompare(b.name))
+  return JSON.stringify(canonical({ cwd: params.cwd, mcpServers, meta: params._meta ?? null }))
+}
+
+// Claude Code stores the conversation of a session at its first prompt (dist/v1/acp-agent.js:1836-1837). The log of
+// the fake agent stands in for the stored conversations.
+async function hasStoredConversation(sessionId: string): Promise<boolean> {
+  return (await readFakeAgentLog(logPath)).some((entry) => entry.type === 'prompt' && entry.sessionId === sessionId)
+}
+
+// A resume that replaces the query of a held session cancels its turn, and answers after the prompt of that turn got
+// its answer (dist/v1/acp-agent.js:6256-6275).
+async function cancelTurn(session: Session): Promise<void> {
+  if (!session.turn) {
+    return
+  }
+  session.turn.abort.abort()
+  await Promise.allSettled([session.turn.played])
 }
 
 function sessionFor(sessionId: string): Session {
@@ -184,9 +222,14 @@ async function streamText(
   }
 }
 
-// Claude Agent ACP 0.118.0 sends this at the result of a turn, before the answer to the prompt
-// (dist/v1/acp-agent.js:4640-4657).
-async function reportUsage(client: AgentContext, sessionId: string, usage: NonNullable<Turn['usage']>): Promise<void> {
+// During a turn, Claude Agent ACP 0.118.0 sends a report with no cost each time the token count of the model response
+// changes (dist/v1/acp-agent.js:5042-5083). At the result of a turn, before the answer to the prompt, it sends one
+// with the cost (dist/v1/acp-agent.js:4640-4657).
+async function reportUsage(
+  client: AgentContext,
+  sessionId: string,
+  usage: { used: number; size: number; costUsd?: number }
+): Promise<void> {
   await client.notify(methods.client.session.update, {
     sessionId,
     update: {
@@ -214,6 +257,8 @@ async function runStep(
       return sleep(step.ms, undefined, { signal }).catch(() => {})
     case 'exit':
       process.exit(step.code)
+    case 'usage':
+      return reportUsage(client, sessionId, { used: step.used, size: step.size })
     case 'callTool': {
       const call = { type: 'callTool', sessionId, server: step.server, tool: step.tool, arguments: step.arguments } as const
       try {
@@ -236,6 +281,24 @@ async function runStep(
   }
 }
 
+async function playTurn(
+  client: AgentContext,
+  sessionId: string,
+  session: Session,
+  turn: Turn,
+  signal: AbortSignal
+): Promise<void> {
+  for (const step of turn.steps) {
+    if (signal.aborted) {
+      break
+    }
+    await runStep(client, sessionId, session, step, signal)
+  }
+  if (turn.usage) {
+    await reportUsage(client, sessionId, turn.usage)
+  }
+}
+
 agent({ name: 'fake-agent' })
   .onRequest(methods.agent.initialize, ({ params }) => {
     appendFakeAgentLog(logPath, {
@@ -251,7 +314,7 @@ agent({ name: 'fake-agent' })
   })
   .onRequest(methods.agent.session.new, ({ params }) => {
     const sessionId = randomUUID()
-    const session = { mcpServers: params.mcpServers, configOptions: scriptedConfigOptions() }
+    const session = { fingerprint: fingerprintOf(params), mcpServers: params.mcpServers, configOptions: scriptedConfigOptions() }
     sessions.set(sessionId, session)
     appendFakeAgentLog(logPath, {
       type: 'newSession',
@@ -265,24 +328,32 @@ agent({ name: 'fake-agent' })
     return { sessionId, ...configOptionsResponse(session) }
   })
   .onRequest(methods.agent.session.resume, resumeRequest, async ({ params }) => {
-    const { mcpServers } = params
-    const held = sessions.get(params.sessionId)
-    // Claude Agent ACP 0.118.0 answers a resume of a session with no stored conversation with "session not found"
-    // (dist/v1/acp-agent.js:8681-8682). The log of the fake agent stands in for the stored conversations.
-    if (!held && !(await createdEarlier(params.sessionId))) {
-      throw RequestError.sessionNotFound(params.sessionId)
+    const fingerprint = fingerprintOf(params)
+    let session = sessions.get(params.sessionId)
+    // With the same fingerprint, the adapter keeps the held session with its query, its turn and its config options
+    // (dist/v1/acp-agent.js:8120-8125).
+    if (session?.fingerprint !== fingerprint) {
+      if (session) {
+        // With another fingerprint, it replaces the query of the held session (dist/v1/acp-agent.js:8127-8129). A held
+        // session that never got a prompt starts fresh with its id (dist/v1/acp-agent.js:1841-1857).
+        await cancelTurn(session)
+      } else if (!(await hasStoredConversation(params.sessionId))) {
+        // A session that the process does not hold needs a stored conversation (dist/v1/acp-agent.js:8143-8148,
+        // 8674-8682).
+        throw RequestError.sessionNotFound(params.sessionId)
+      }
+      // The new query has the default model and effort (dist/v1/acp-agent.js:8146-8148, 8811). The fake agent also
+      // resets the other options, though the adapter keeps the mode of a held session (dist/v1/acp-agent.js:8108-8109).
+      session = { fingerprint, mcpServers: params.mcpServers, configOptions: scriptedConfigOptions() }
+      sessions.set(params.sessionId, session)
     }
-    // A resume starts a new query, which has the default model and effort (dist/v1/acp-agent.js:8110-8148, 8811).
-    // Only the `configOptions` of the request set them again.
-    const session = held ?? { mcpServers, configOptions: [] }
-    session.mcpServers = mcpServers
-    session.configOptions = scriptedConfigOptions()
-    sessions.set(params.sessionId, session)
+    // The `configOptions` of the request apply after that in both cases (dist/v1/acp-agent.js:941-947).
     appendFakeAgentLog(logPath, {
       type: 'resumeSession',
       sessionId: params.sessionId,
       cwd: params.cwd,
-      mcpServers: loggedServers(mcpServers),
+      mcpServers: loggedServers(params.mcpServers),
+      meta: params._meta,
       configOptions: applyInitialConfigOptions(session, params.configOptions)
     })
     // The answer holds the modes and the config options (dist/v1/acp-agent.js:8156-8160). The fake agent has no modes.
@@ -302,25 +373,18 @@ agent({ name: 'fake-agent' })
     if (!turn) {
       throw RequestError.internalError(undefined, 'the script has no turn left')
     }
-    const activeTurn = new AbortController()
-    session.activeTurn = activeTurn
+    const abort = new AbortController()
+    const played = playTurn(client, params.sessionId, session, turn, abort.signal)
+    session.turn = { abort, played }
     try {
-      for (const step of turn.steps) {
-        if (activeTurn.signal.aborted) {
-          break
-        }
-        await runStep(client, params.sessionId, session, step, activeTurn.signal)
-      }
-      if (turn.usage) {
-        await reportUsage(client, params.sessionId, turn.usage)
-      }
+      await played
     } finally {
-      session.activeTurn = undefined
+      session.turn = undefined
     }
-    return { stopReason: activeTurn.signal.aborted ? 'cancelled' : 'end_turn' }
+    return { stopReason: abort.signal.aborted ? 'cancelled' : 'end_turn' }
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
     appendFakeAgentLog(logPath, { type: 'cancel', sessionId: params.sessionId })
-    sessions.get(params.sessionId)?.activeTurn?.abort()
+    sessions.get(params.sessionId)?.turn?.abort.abort()
   })
   .connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)))

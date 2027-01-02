@@ -18,6 +18,7 @@ export type FakeAgentLogEntry =
       sessionId: string
       cwd: string
       mcpServers: { name: string; url?: string }[]
+      meta?: Record<string, unknown> | null
       configOptions?: InitialConfigOption[]
     }
   | { type: 'setConfigOption'; sessionId: string; configId: string; value: string }
