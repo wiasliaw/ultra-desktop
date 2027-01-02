@@ -18,9 +18,14 @@ const BORDER = 1
 function useStoredWidth(key: string, initial: number) {
   const [width, setWidth] = usePersistentState(key, initial)
   const panel = usePanelRef()
+  // A key press on a border reports the layout before React writes the new
+  // width to the DOM, and the size in pixels comes from the DOM.
   const onLayoutChanged = (_layout: unknown, meta: LayoutChangedMeta) => {
-    const size = panel.current?.getSize().inPixels
-    if (meta.isUserInteraction && size !== undefined) setWidth(Math.round(size))
+    if (!meta.isUserInteraction) return
+    requestAnimationFrame(() => {
+      const size = panel.current?.getSize().inPixels
+      if (size !== undefined) setWidth(Math.round(size))
+    })
   }
   return { width, panel, onLayoutChanged }
 }
