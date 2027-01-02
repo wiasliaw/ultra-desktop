@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { artifactIds, buildArtifact, frameOf, panelOf } from './artifact-helpers'
 import { connectionAttempts, withListeners } from './connection-probe'
-import { addConnector, approveAuthorizationInBrowser, expect, noteTools, pointerReaches, readyClaude, sampleTasks, send, taskTools, test } from './fixtures'
+import { addConnector, approveAuthorizationInBrowser, expect, noteTools, openPage, openSession, pointerReaches, readyClaude, sampleTasks, send, sidebarOf, taskTools, test } from './fixtures'
 import { NOTES_BOARD } from './notes-board'
 import { TASK_TRIAGE } from './task-triage'
 
@@ -83,8 +83,9 @@ test('a form in an artifact writes to the MCP server with the entered values and
     { tool: 'create_note', args: { title: 'Renew the passport', body: 'Before March' } }
   ])
 
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Artifact created')).toBeVisible()
+  await openPage(window, 'Artifacts')
   await expect(window.getByRole('list', { name: 'Artifacts' }).getByRole('button', { name: 'Notes board', exact: true })).toHaveAttribute('aria-current', 'true')
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Artifact created')).toBeVisible()
 })
 
 test('the app refuses a tool that the artifact did not declare, and the MCP server receives no call', async ({
@@ -266,6 +267,7 @@ test('after a restart the artifact is in the list, opens without a new approval,
 
   const restarted = await (await launcher.launch()).firstWindow()
   await expect(panelOf(restarted)).toHaveCount(0)
+  await openPage(restarted, 'Artifacts')
   await restarted.getByRole('list', { name: 'Artifacts' }).getByRole('button', { name: 'Notes board', exact: true }).click()
 
   const frame = frameOf(restarted)
@@ -318,15 +320,16 @@ test('after the agent changes an artifact, a tool that can change data needs a n
     { type: 'say', text: 'Tried.' },
     { type: 'end' }
   ])
-  await window.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'New chat' }).click()
+  await sidebarOf(window).getByRole('button', { name: 'New session', exact: true }).click()
   const toolsToApprove = panelOf(window).getByRole('list', { name: 'Tools to approve' }).getByRole('listitem')
   const askedAgain = panelOf(window).getByRole('heading', { name: 'This artifact changed. Allow it again?' })
-  const conversation = window.getByRole('log', { name: 'Conversation' })
+  const conversation = window.getByRole('log', { name: 'Messages' })
 
   // The only tool is read-only: the new page shows without a question.
   await send(window, 'Change the heading')
   await expect(frameOf(window).getByRole('heading', { name: 'Version two' })).toBeVisible()
   await expect(panelOf(window).getByRole('heading', { name: 'Board two' })).toBeVisible()
+  await openPage(window, 'Artifacts')
   await expect(window.getByRole('list', { name: 'Artifacts' }).getByRole('button', { name: 'Board two', exact: true })).toBeVisible()
 
   // A new tool: the app asks about that tool only.
@@ -351,6 +354,7 @@ test('after the agent changes an artifact, a tool that can change data needs a n
 
   await send(window, 'Make a bad one')
   await expect(conversation.getByRole('group', { name: 'artifact_create on Ultra Desktop: Failed' })).toBeVisible()
+  await openPage(window, 'Artifacts')
   await expect(window.getByRole('list', { name: 'Artifacts' }).getByRole('listitem')).toHaveCount(1)
   const failure = (await agent.log()).filter((entry) => entry.type === 'callTool').at(-1)
   expect(JSON.stringify(failure)).toContain('has no tool \\"drop_everything\\"')
@@ -366,9 +370,10 @@ test('an artifact can be deleted, and a damaged artifact shows in the list and c
   await writeFile(join(userDataDir, 'artifacts', brokenId, 'manifest.json'), '{ not json')
   await window.reload()
 
+  await expect(frameOf(window).getByRole('heading', { name: 'Hello' })).toBeVisible()
+  await openPage(window, 'Artifacts')
   const list = window.getByRole('list', { name: 'Artifacts' })
   await expect(list.getByRole('listitem')).toHaveCount(2)
-  await expect(frameOf(window).getByRole('heading', { name: 'Hello' })).toBeVisible()
   await expect(list.getByText('Damaged artifact')).toBeVisible()
 
   await list.getByRole('button', { name: 'Delete Damaged artifact' }).click()
@@ -378,6 +383,7 @@ test('an artifact can be deleted, and a damaged artifact shows in the list and c
   await list.getByRole('button', { name: 'Delete Static page' }).click()
   await list.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(window.getByText('Artifacts that the agent builds appear here.')).toBeVisible()
+  await openSession(window)
   await expect(panelOf(window)).toHaveCount(0)
   expect(await readdir(join(userDataDir, 'artifacts'))).toEqual([])
   expect(id).toMatch(/^[0-9a-f-]{36}$/)

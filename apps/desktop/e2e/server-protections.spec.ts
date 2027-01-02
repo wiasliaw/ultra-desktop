@@ -149,7 +149,7 @@ test('the app API refuses the page of a server and sends it nothing, even when t
 
   await agent.script([{ type: 'say', text: 'Only for the user.' }, { type: 'end' }])
   await send(window, 'Hi')
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Only for the user.')).toBeVisible()
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Only for the user.')).toBeVisible()
   // The page does hear a message that the main process sends to it.
   await electronApp.evaluate(({ BrowserWindow, session }) => {
     BrowserWindow.getAllWindows()

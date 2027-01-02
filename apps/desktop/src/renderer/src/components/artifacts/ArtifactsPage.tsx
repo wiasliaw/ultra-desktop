@@ -1,7 +1,7 @@
 import { AppWindow, Trash2, TriangleAlert, X } from 'lucide-react'
 import { useState } from 'react'
 import { IconButton } from '@/components/shell/IconButton'
-import { SidebarEmpty, SidebarSection } from '@/components/shell/Sidebar'
+import { Page, PageEmpty } from '@/components/shell/Page'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ArtifactListEntry } from '../../../../shared/artifacts'
@@ -66,7 +66,7 @@ function ArtifactRow({
   )
 }
 
-export function ArtifactsSection({
+export function ArtifactsPage({
   entries,
   openId,
   onOpen,
@@ -78,22 +78,24 @@ export function ArtifactsSection({
   onRemove: (id: string) => void
 }) {
   return (
-    <SidebarSection title="Artifacts">
-      {entries.length === 0 ? (
-        <SidebarEmpty>Artifacts that the agent builds appear here.</SidebarEmpty>
-      ) : (
-        <ul aria-label="Artifacts" className="flex flex-col gap-px">
-          {entries.map((entry) => (
-            <ArtifactRow
-              key={entry.id}
-              entry={entry}
-              active={entry.id === openId}
-              onOpen={() => onOpen(entry.id)}
-              onRemove={() => onRemove(entry.id)}
-            />
-          ))}
-        </ul>
-      )}
-    </SidebarSection>
+    <Page title="Artifacts" description="The tools that the agent built. Click one to open it.">
+      <div className="mt-4 max-w-[300px]">
+        {entries.length === 0 ? (
+          <PageEmpty>Artifacts that the agent builds appear here.</PageEmpty>
+        ) : (
+          <ul aria-label="Artifacts" className="flex flex-col gap-px">
+            {entries.map((entry) => (
+              <ArtifactRow
+                key={entry.id}
+                entry={entry}
+                active={entry.id === openId}
+                onOpen={() => onOpen(entry.id)}
+                onRemove={() => onRemove(entry.id)}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </Page>
   )
 }

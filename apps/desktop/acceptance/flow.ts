@@ -55,6 +55,22 @@ export async function pointerReaches(target: Locator): Promise<void> {
   }).toPass({ timeout: 15_000 })
 }
 
+/** The left column of the window. */
+export const sidebarOf = (window: Page) => window.getByRole('complementary', { name: 'Sidebar' })
+
+/** Shows a page in the middle column, with the item of the left column. */
+export async function openPage(window: Page, name: 'Artifacts' | 'Connectors' | 'Settings'): Promise<void> {
+  await sidebarOf(window).getByRole('button', { name, exact: true }).click()
+  await expect(window.getByRole('main').getByRole('heading', { level: 2, name, exact: true })).toBeVisible()
+}
+
+/** Shows the session in the middle column: its row, or a new session while the list has no row. */
+export async function openSession(window: Page): Promise<void> {
+  const row = sidebarOf(window).getByRole('list', { name: 'Sessions' }).getByRole('button')
+  await ((await row.count()) > 0 ? row.first() : sidebarOf(window).getByRole('button', { name: 'New session', exact: true })).click()
+  await expect(window.getByRole('textbox', { name: 'Message to the agent' })).toBeVisible()
+}
+
 export async function runAcceptance(options: AcceptanceOptions): Promise<StepResult[]> {
   const { say, confirm, handOver, outDir } = options
   const results: StepResult[] = []
@@ -84,7 +100,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<StepRes
 
   let app = await options.launch()
   let window = await app.firstWindow({ timeout: 120_000 })
-  const conversation = () => window.getByRole('log', { name: 'Conversation' })
+  const conversation = () => window.getByRole('log', { name: 'Messages' })
   const panel = () => window.getByRole('complementary', { name: 'Artifact' })
   const frame = (): FrameLocator => panel().frameLocator('iframe')
   const connectorNames: string[] = []
@@ -92,6 +108,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<StepRes
   /** Sends one message and waits for the end of the turn. A write that the agent asks for goes to the person. */
   const ask = async (text: string) => {
     const turnsBefore = await userTurns(window)
+    if (!(await window.getByRole('textbox', { name: 'Message to the agent' }).isVisible())) await openSession(window)
     await window.getByRole('textbox', { name: 'Message to the agent' }).fill(text)
     await window.getByRole('button', { name: 'Send' }).click()
     await expect.poll(() => userTurns(window)).toBe(turnsBefore + 1)
@@ -130,6 +147,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<StepRes
     }
 
     const connected = await step('2. Two MCP servers are added by URL and authorized', async () => {
+      await openPage(window, 'Connectors')
       const list = window.getByRole('list', { name: 'Connectors' })
       for (const url of options.serverUrls) {
         const before = await list.getByRole('listitem').count().catch(() => 0)
@@ -229,6 +247,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<StepRes
       await app.close()
       app = await options.launch()
       window = await app.firstWindow({ timeout: 120_000 })
+      await openPage(window, 'Artifacts')
       await window.getByRole('list', { name: 'Artifacts' }).getByRole('button', { name: title, exact: true }).click()
       await expect(panel().locator('iframe')).toBeVisible()
       await expect(panel().getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0)

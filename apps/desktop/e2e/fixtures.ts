@@ -1,4 +1,4 @@
-import { test as base, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { test as base, _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { fakeAgentCommand, readFakeAgentLog, type FakeAgentLogEntry, type FakeAgentScript } from '@ultra-desktop/agent-runner/testing'
 import { startFakeMcpServer, type FakeMcpServer, type FakeTool } from '@ultra-desktop/mcp-gateway/testing'
 import { spawn } from 'node:child_process'
@@ -7,10 +7,11 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SCRIPTED_LAUNCH_ARGS } from '../acceptance/env'
+import { openPage, openSession } from '../acceptance/flow'
 import { brokenClaude, samples, writeFakeClaude, type FakeClaudeOutputs } from '../fixtures/fake-claude'
 
-export { expect } from '@playwright/test'
-export { pointerReaches } from '../acceptance/flow'
+export { expect }
+export { openPage, openSession, pointerReaches, sidebarOf } from '../acceptance/flow'
 
 const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
@@ -148,14 +149,19 @@ export async function leaveAuthorizationPending(app: ElectronApplication): Promi
   })
 }
 
+/** Opens the Connectors page and asks to add the server at `url`. */
 export async function addConnector(window: Page, url: string): Promise<void> {
+  await openPage(window, 'Connectors')
   await window.getByRole('button', { name: 'Add connector' }).click()
   await window.getByRole('textbox', { name: 'MCP server URL' }).fill(url)
   await window.getByRole('button', { name: 'Connect', exact: true }).click()
 }
 
+/** Sends a message in the session. When a page is on the screen, it shows the session first. */
 export async function send(window: Page, text: string): Promise<void> {
-  await window.getByRole('textbox', { name: 'Message to the agent' }).fill(text)
+  const box = window.getByRole('textbox', { name: 'Message to the agent' })
+  if (!(await box.isVisible())) await openSession(window)
+  await box.fill(text)
   await window.getByRole('button', { name: 'Send' }).click()
 }
 

@@ -174,6 +174,19 @@
   font-weight: 600;
 }
 
+/* An artifact frame runs in a process of its own. Near a column border and
+   during its drag, the frame would take the pointer events from the border. */
+body:has([data-separator='hover'], [data-separator='active']) iframe,
+[data-group][data-resizing] iframe {
+  pointer-events: none;
+}
+
+/* A hidden column keeps its share of the layout, so that it comes back at the
+   same width. Meanwhile the middle column takes the whole width of its group. */
+[data-panel][data-fill] {
+  flex-grow: 1 !important;
+}
+
 /* Calls that follow each other read as one block of activity. */
 [data-tool-row] + [data-tool-row] {
   margin-top: -0.5rem;

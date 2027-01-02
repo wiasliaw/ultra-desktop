@@ -239,7 +239,7 @@ describe('content that the app refuses', () => {
     ['a manifest of more than 64 KB', { description: 'x'.repeat(64 * 1024) }, /larger than 64 KB/],
     ['an unknown connector', { upstream: [{ connector: 'mail', tool: 'send' }] }, /- upstream\.0: "mail" is not a connector\. Connectors: notes, tasks\./],
     ['an unknown upstream tool', { upstream: [listNotes, { connector: 'notes', tool: 'drop' }] }, /- upstream\.1: "notes" has no tool "drop"\. Its tools: list_notes, search_notes, create_note\./],
-    ['a connector that does not answer', { upstream: [{ connector: 'tasks', tool: 'list' }] }, /- upstream\.0: the app cannot read the tools of "tasks" now\. Ask the user to reconnect it/],
+    ['a connector that does not answer', { upstream: [{ connector: 'tasks', tool: 'list' }] }, /- upstream\.0: the app cannot read the tools of "tasks" now\. Ask the user to reconnect it on the Connectors page/],
     ['an upstream tool that is in the list twice', { upstream: [listNotes, listNotes] }, /- upstream\.1: the upstream tool notes\/list_notes is in the list twice/],
     ['a tool of the shared local server', { upstream: [{ connector: 'local', tool: 'other__add' }] }, /- upstream\.0: "local" is a local server/],
     ['code that does not parse', { code: 'const a = 1\nconst b = ;' }, /- code, line 2: Unexpected token/],

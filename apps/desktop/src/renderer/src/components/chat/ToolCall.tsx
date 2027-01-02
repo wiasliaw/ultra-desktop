@@ -48,7 +48,7 @@ export function ToolCall({ item, onResolve }: { item: ToolItem; onResolve: (call
             Allow once
           </Button>
           <Button size="sm" variant="outline" onClick={() => onResolve(item.id, 'allow-chat')}>
-            Allow for this chat
+            Allow for this session
           </Button>
           <Button size="sm" variant="ghost" onClick={() => onResolve(item.id, 'deny')}>
             Deny

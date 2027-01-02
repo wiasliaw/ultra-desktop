@@ -192,7 +192,7 @@ export function createServerService(options: {
       const listed = listings.get(connector) ?? (await gateway.listTools(connector))
       listings.set(connector, listed)
       if (!listed.ok) {
-        problems.push(`${at}: the app cannot read the tools of "${connector}" now. Ask the user to reconnect it in the sidebar, or remove its tools from the list.`)
+        problems.push(`${at}: the app cannot read the tools of "${connector}" now. Ask the user to reconnect it on the Connectors page, or remove its tools from the list.`)
         continue
       }
       const info = listed.value.find((candidate) => candidate.name === tool)

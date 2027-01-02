@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { samples, writeFakeClaude } from '../fixtures/fake-claude'
-import { addConnector, approveAuthorizationInBrowser, leaveAuthorizationPending, noteTools, pointerReaches, readyClaude, sampleTasks, send, taskTools, test } from './fixtures'
+import { addConnector, approveAuthorizationInBrowser, leaveAuthorizationPending, noteTools, openPage, pointerReaches, readyClaude, sampleTasks, send, sidebarOf, taskTools, test } from './fixtures'
 import { NOTES_BOARD } from './notes-board'
 import { TASK_TRIAGE } from './task-triage'
 import type { ElectronApplication, Page } from '@playwright/test'
@@ -50,8 +50,63 @@ test('shell screenshots', async ({ electronApp, window, claudeBinDir }) => {
   await shot(window, 'shell-dark-sidebar-collapsed')
 })
 
+async function setWindowSize(app: ElectronApplication, window: Page, width: number, height: number): Promise<void> {
+  await app.evaluate(
+    ({ BrowserWindow, session }, size) => {
+      const shown = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.session === session.defaultSession)!
+      shown.setContentSize(size.width, size.height)
+    },
+    { width, height }
+  )
+  await window.waitForFunction((size) => innerWidth === size.width && innerHeight === size.height, { width, height })
+  // The columns follow the new size a few frames later.
+  await window.waitForTimeout(300)
+}
+
 test.describe('with the AI account ready', () => {
   test.use({ claude: readyClaude })
+
+  test('frame screenshots', async ({ electronApp, window, agent, startMcpServer }) => {
+    const notes = await startMcpServer({
+      name: 'notes',
+      title: 'Notes',
+      tools: noteTools([
+        { id: 1, title: 'Buy milk', body: 'Two litres, semi-skimmed' },
+        { id: 2, title: 'Call the plumber', body: 'The kitchen tap drips' }
+      ])
+    })
+    await approveAuthorizationInBrowser(electronApp)
+    await addConnector(window, notes.mcpUrl)
+    await window.getByRole('button', { name: 'Remove Notes' }).waitFor()
+    await shot(window, 'frame-connectors-page')
+
+    await agent.script([
+      { type: 'callTool', server: 'notes', tool: 'list_notes' },
+      { type: 'callTool', server: 'ultra', tool: 'artifact_create', arguments: NOTES_BOARD },
+      { type: 'say', text: 'I built **Notes board**. It lists your notes and has a form that adds a note.' },
+      { type: 'end' }
+    ])
+    await send(window, 'Build me a board for my notes, with a form to add one')
+    const panel = window.getByRole('complementary', { name: 'Artifact' })
+    await panel.getByRole('button', { name: 'Allow', exact: true }).click()
+    await panel.frameLocator('iframe').getByText('Call the plumber').waitFor()
+    await window.getByRole('button', { name: 'Send' }).waitFor()
+    await window.mouse.move(0, 0)
+    await shot(window, 'frame-1280x800-light')
+    await setAppearance(electronApp, window, 'dark')
+    await shot(window, 'frame-1280x800-dark')
+
+    await setWindowSize(electronApp, window, 940, 560)
+    await shot(window, 'frame-940x560-dark')
+    await setAppearance(electronApp, window, 'light')
+    await shot(window, 'frame-940x560-light')
+
+    await setWindowSize(electronApp, window, 1280, 800)
+    await openPage(window, 'Artifacts')
+    await shot(window, 'frame-artifacts-page')
+    await openPage(window, 'Settings')
+    await shot(window, 'frame-settings-page')
+  })
 
   test('connector screenshots', async ({ electronApp, window, startMcpServer }) => {
     await window.getByRole('heading', { name: 'What do you want to build?' }).waitFor()
@@ -131,11 +186,11 @@ test.describe('with the AI account ready', () => {
     await shot(window, 'chat-write-done')
 
     await send(window, 'Thanks')
-    await window.getByRole('button', { name: 'Restart conversation' }).waitFor()
+    await window.getByRole('button', { name: 'Restart session' }).waitFor()
     await shot(window, 'chat-agent-stopped')
 
     await agent.script([{ type: 'say', text: 'I am back. Your note **Renew the passport** is still there.' }, { type: 'end' }])
-    await window.getByRole('button', { name: 'Restart conversation' }).click()
+    await window.getByRole('button', { name: 'Restart session' }).click()
     await send(window, 'Are you back?')
     await window.getByText('I am back.').waitFor()
     await window.getByRole('button', { name: 'Send' }).waitFor()
@@ -219,7 +274,7 @@ test.describe('with the AI account ready', () => {
       { type: 'say', text: 'I changed the heading to **My notes**.' },
       { type: 'end' }
     ])
-    await window.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'New chat' }).click()
+    await sidebarOf(window).getByRole('button', { name: 'New session', exact: true }).click()
     await send(window, 'Change the heading to My notes')
     await panel.getByRole('heading', { name: 'This artifact changed. Allow it again?' }).waitFor()
     await window.getByRole('button', { name: 'Send' }).waitFor()

@@ -2,7 +2,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { panelOf } from './artifact-helpers'
-import { expect, readyClaude, send, test } from './fixtures'
+import { expect, openPage, openSession, readyClaude, send, test } from './fixtures'
 
 // Prototype P5 of the change rework-app-shell: the memory of 1, 5 and 10 artifact frames that stay mounted in the
 // app window, as the tabs of a session would keep them. Run it with
@@ -134,7 +134,7 @@ test('prints the memory of 1, 5 and 10 artifact frames', async ({ electronApp, w
     { type: 'end' }
   ])
   await send(window, 'Build the order tools')
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Built them.')).toBeVisible()
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Built them.')).toBeVisible()
   const ids = await window.evaluate(async () => (await self.ultra.artifacts.list()).map((entry) => entry.id))
   expect(ids).toHaveLength(count)
   // The app opens the last artifact that the agent made, and opens it again after a restart.
@@ -146,7 +146,9 @@ test('prints the memory of 1, 5 and 10 artifact frames', async ({ electronApp, w
   for (let run = 1; run <= RUNS; run++) {
     const app = await launcher.launch()
     const page = await app.firstWindow()
+    await openPage(page, 'Artifacts')
     await expect(page.getByRole('list', { name: 'Artifacts' }).getByRole('listitem')).toHaveCount(count)
+    await openSession(page)
     await expect(panelOf(page)).toHaveCount(0)
     let mounted = 0
     for (const frames of COUNTS) {

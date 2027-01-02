@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { acceptanceLaunch } from '../acceptance/env'
 import { artifactIds, buildArtifact, frameOf, panelOf } from './artifact-helpers'
-import { addConnector, approveAuthorizationInBrowser, expect, noteTools, readyClaude, send, test } from './fixtures'
+import { addConnector, approveAuthorizationInBrowser, expect, noteTools, openPage, openSession, readyClaude, send, sidebarOf, test } from './fixtures'
 import { NOTES_BOARD } from './notes-board'
 
 // Each test here stops one protection from breaking without a failing test.
@@ -40,7 +40,7 @@ test('an artifact cannot move its frame, also not to the page of another artifac
   await buildArtifact(window, agent, { title: 'Other', html: '<h1>Other artifact</h1>', tools: [] })
   await expect(frameOf(window).getByRole('heading', { name: 'Other artifact' })).toBeVisible()
   const [otherId] = await artifactIds(window)
-  await window.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'New chat' }).click()
+  await sidebarOf(window).getByRole('button', { name: 'New session', exact: true }).click()
   await buildArtifact(window, agent, { title: 'Mover', html: '<h1>Mover</h1>', tools: [] })
   const heading = frameOf(window).getByRole('heading', { name: 'Mover' })
   await expect(heading).toBeVisible()
@@ -139,6 +139,7 @@ test('an approval does not pass to another server that takes the same connector 
   await expect(frameOf(window).getByRole('heading', { name: 'Notes' })).toBeVisible()
   await expect.poll(() => first.calls.length).toBeGreaterThan(0)
 
+  await openPage(window, 'Connectors')
   await window.getByRole('button', { name: 'Remove Notes' }).click()
   await window.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(connectors).toHaveCount(0)
@@ -146,6 +147,7 @@ test('an approval does not pass to another server that takes the same connector 
   await expect(connectors).toContainText('Connected')
 
   // The artifact is still open. It asks again, and the new server hears nothing until the user answers.
+  await openSession(window)
   await expect(panelOf(window).getByRole('heading', { name: 'This artifact changed. Allow it again?' })).toBeVisible()
   await expect(panelOf(window).locator('iframe')).toHaveCount(0)
   const [id] = await artifactIds(window)
@@ -192,13 +194,13 @@ test('Allow answers the screen that the user saw, not a version that the agent w
     { type: 'say', text: 'Updated.' },
     { type: 'end' }
   ])
-  await window.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'New chat' }).click()
+  await sidebarOf(window).getByRole('button', { name: 'New session', exact: true }).click()
   await electronApp.evaluate(() => {
     ;(globalThis as unknown as { holdToolList: { ms: number } }).holdToolList.ms = 2500
   })
   await send(window, 'Add a tool')
   // The update asks the connector about each tool first, and each answer is held back.
-  await expect(window.getByRole('log', { name: 'Conversation' }).getByText('Artifact updated')).toBeVisible({ timeout: 20_000 })
+  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Artifact updated')).toBeVisible({ timeout: 20_000 })
 
   // The screen still shows the old version. The user allows what they see.
   await expect(toApprove).toHaveText([/list_notes/])
@@ -230,9 +232,11 @@ test('an artifact still works after the user removes one of its connectors', asy
   await panelOf(window).getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(frameOf(window).locator('#tasks')).toHaveText('tasks ok')
 
+  await openPage(window, 'Connectors')
   await window.getByRole('button', { name: 'Remove Tasks' }).click()
   await window.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(connectors).toHaveCount(1)
+  await openSession(window)
 
   // No approval screen comes back, the other connector still answers, and the page hears why the removed one fails.
   await panelOf(window).getByRole('button', { name: 'Reload artifact' }).click()
