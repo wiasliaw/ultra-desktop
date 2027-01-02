@@ -238,15 +238,15 @@ test('a call that awaits hundreds of changes succeeds each time', async ({ elect
     })`
   )
   const times: number[] = []
-  for (let call = 1; call <= 8; call++) {
+  // The calls go on until together they take more than the 10 seconds of work that a server has between its calls.
+  // A fixed number of calls takes less than that on a fast machine.
+  while (times.reduce((sum, ms) => sum + ms, 0) <= 12_000) {
     const began = Date.now()
     // The program counts in memory, so the count also shows that it never started again.
-    expect(await servers.call('notes', 'write', { count: 600 })).toEqual({ ok: true, value: call })
+    expect(await servers.call('notes', 'write', { count: 600 })).toEqual({ ok: true, value: times.length + 1 })
     times.push(Date.now() - began)
   }
   console.log(JSON.stringify({ callsWith600AwaitedChangesMs: times }))
-  // Together more than the 10 seconds of work that a server has between its calls.
-  expect(times.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(12_000)
 })
 
 test('a server cannot read or write the storage of another server', async ({ electronApp, window, userDataDir }) => {

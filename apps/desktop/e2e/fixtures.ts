@@ -14,6 +14,9 @@ export { pointerReaches } from '../acceptance/flow'
 
 const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
+// Every app that a test starts gets the environment of this process, so no app of a test run takes the front.
+process.env.ULTRA_STAY_IN_BACKGROUND = '1'
+
 export const readyClaude: FakeClaudeOutputs = { version: samples.version, authStatus: samples.authStatusLoggedIn }
 
 async function withTempDir(use: (dir: string) => Promise<void>): Promise<void> {
