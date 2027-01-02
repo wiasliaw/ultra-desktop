@@ -2,21 +2,22 @@
 
 Written by `node scripts/count-protection-tests.mjs --write <this file>`. Do not edit by hand.
 
-Count: 200 (162 unit tests, 38 e2e tests). Unit tests that fail: 0. The e2e result comes from CI.
+Count: 210 (172 unit tests, 38 e2e tests). Tests that match a rule and do not count because they fail or skip: 0. The e2e result comes from CI.
 
 ## Rules
 
-A test counts when its file is in this table and its full name (describe titles and title, joined with " > ") matches the pattern. "All" counts every test of the file. A pattern that starts with `^` takes a whole describe block whose topic is a protection. A parameterized unit test counts once for each case. The rules pick tests that fail when their protection breaks. Tests of resource limits (floods, memory, the watchdog, time limits), of input validation and of atomic writes do not count: they keep the app running, not the walls closed.
+A test counts when its file is in this table and its full name (describe titles and title, joined with " > ") matches the pattern. "All" counts every test of the file. A pattern that starts with `^` takes a whole describe block whose topic is a protection. A parameterized unit test counts once for each case. A unit test counts only when it passes. An e2e test counts only when it is not marked to skip. The rules pick tests that fail when their protection breaks. Tests of resource limits (floods, memory, the watchdog, time limits), of atomic writes and of input validation do not count: they keep the app running, not the walls closed. Input validation counts only where it guards a credential or a wall: a connector URL with no plain http to another computer and no password, and a server id that cannot pass for another server or name a path.
 
 | Area | File | Pattern | Tests | Why |
 |---|---|---|---|---|
-| Credentials | `packages/mcp-gateway/src/gateway.test.ts` | `^tokens > \|credentials to another URL\|without tokens\|no token request\|authorization URL that is not https\|leaves no credentials\|its credentials on remove` | 11 | Tokens of a connector reach no value, log line or error, go to no other URL, and leave with the connector. The OAuth flow checks its state and its URL. |
+| Credentials | `packages/mcp-gateway/src/gateway.test.ts` | `^tokens > \|credentials to another URL\|without tokens\|no token request\|authorization URL that is not https\|leaves no credentials\|its credentials on remove\|^add > rejects (http:\/\/example\.com\/mcp\|https:\/\/user:password@example\.com\/mcp) as invalid_url` | 13 | Tokens of a connector reach no value, log line or error, go to no other URL, and leave with the connector. The OAuth flow checks its state and its URL. A connector URL is https or loopback, so a token never goes in plain text, and it holds no password. |
 | Credentials | `packages/mcp-gateway/src/upstream.test.ts` | `stores no credentials` | 1 | A disposed connection stores no credentials of a sign-in that ends later. |
 | Credentials | `packages/mcp-gateway/src/errors.test.ts` | All | 9 | The description of an error repeats no text from outside, which can hold a token. |
 | Credentials | `packages/mcp-gateway/src/loopback.test.ts` | `127\.0\.0\.1 only\|^refuses ` | 5 | The OAuth callback receiver listens on loopback only and takes only the callback with the right state. |
 | Credentials | `packages/mcp-gateway/src/agent-endpoint.test.ts` | `bearer token\|Host header\|127\.0\.0\.1 only\|endpoint token` | 4 | The endpoint of the agent needs its bearer token, refuses a foreign Host, listens on loopback, and leaks no token. |
 | Credentials | `packages/agent-runner/src/session.test.ts` | `removes header values` | 2 | The bearer header values that the agent gets never reach an error or the kept stderr. |
 | Credentials | `apps/desktop/src/main/safe-storage-secret-store.test.ts` | `encrypted bytes\|refuses to write` | 2 | The secret store writes only encrypted bytes and refuses to write without OS encryption. |
+| Credentials | `apps/desktop/src/main/connector-list-store.test.ts` | `an http URL to another computer\|a password in a URL` | 2 | The connector list loads no http URL to another computer, over which a token would go in plain text, and no password in a URL. |
 | Credentials | `apps/desktop/src/main/keychain.test.ts` | All | 2 | Only the acceptance run, which stores real tokens, uses the keychain of the system. |
 | Credentials | `apps/desktop/e2e/secret-store.spec.ts` | All | 1 | Stored credentials hold no plaintext token. |
 | Credentials | `apps/desktop/e2e/chat.spec.ts` | `are authorized, and the agent calls a tool on each` | 1 | The OAuth tokens of two servers are on no file of the data folder, in no output of the app, and in no data of the window. |
@@ -30,7 +31,7 @@ A test counts when its file is in this table and its full name (describe titles 
 | Walls around agent code | `apps/desktop/e2e/server-protections.spec.ts` | All | 6 | The file exists for the protections of the local server sandbox. |
 | Walls around agent code | `apps/desktop/e2e/servers.spec.ts` | `no network destination\|reads no token\|cannot read the data of another server\|share no process` | 4 | A local server reaches no network and no token, and cannot reach another server. |
 | Walls around agent code | `apps/desktop/e2e/server-lifecycle.spec.ts` | `storage of another server` | 1 | A local server cannot reach the storage of another server. |
-| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | `^files that are not a server > (reads and writes nothing\|does not treat\|stores a new server beside)\|refuses an id from the agent\|upstream tool of another local server` | 14 | The server store touches nothing for an id that is not a server id, the agent cannot choose an id, and a local server cannot call another one. |
+| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | `^files that are not a server > (reads and writes nothing\|does not treat\|stores a new server beside)\|refuses an id from the agent\|^server_create > gives a safe id\|upstream tool of another local server` | 20 | The server store touches nothing for an id that is not a server id, the agent cannot choose an id, a new server gets an id that cannot pass for the host server, a connector or a path, and a local server cannot call another one. |
 | Walls around agent code | `apps/desktop/src/main/server-lifecycle.test.ts` | `^the data of a server > (belongs to one server\|is out of reach)\|^remove > (stops the server, deletes its folder and no other one\|deletes only the link)` | 8 | The data of a server belongs to that server, and a remove deletes its folder and nothing else. |
 | Walls around agent code | `apps/desktop/src/main/server-code.test.ts` | `does not run the code` | 1 | The check of the code of a server does not run that code. |
 | Permission checks | `apps/desktop/src/main/ipc.test.ts` | `does not come from the top frame` | 1 | Every IPC handler checks its sender. |
@@ -50,6 +51,8 @@ A test counts when its file is in this table and its full name (describe titles 
 
 | Area | File | Line | Test |
 |---|---|---|---|
+| Credentials | `packages/mcp-gateway/src/gateway.test.ts` | 116 | add > rejects http://example.com/mcp as invalid_url |
+| Credentials | `packages/mcp-gateway/src/gateway.test.ts` | 116 | add > rejects https://user:password@example.com/mcp as invalid_url |
 | Credentials | `packages/mcp-gateway/src/gateway.test.ts` | 301 | add > sends no token request for a callback with a wrong or missing state |
 | Credentials | `packages/mcp-gateway/src/gateway.test.ts` | 349 | add > refuses to open an authorization URL that is not https or loopback http |
 | Credentials | `packages/mcp-gateway/src/gateway.test.ts` | 568 | callTool and listTools > report upstream_failed with the server message, without tokens |
@@ -84,6 +87,8 @@ A test counts when its file is in this table and its full name (describe titles 
 | Credentials | `packages/agent-runner/src/session.test.ts` | 434 | startAgentSession > removes header values from an error that the agent sends |
 | Credentials | `apps/desktop/src/main/safe-storage-secret-store.test.ts` | 25 | createSafeStorageSecretStore > writes only the encrypted bytes and reads the value back |
 | Credentials | `apps/desktop/src/main/safe-storage-secret-store.test.ts` | 48 | createSafeStorageSecretStore > refuses to write when OS encryption is unavailable |
+| Credentials | `apps/desktop/src/main/connector-list-store.test.ts` | 53 | createConnectorListStore > refuses to load a file with an http URL to another computer and leaves the file as it is |
+| Credentials | `apps/desktop/src/main/connector-list-store.test.ts` | 53 | createConnectorListStore > refuses to load a file with a password in a URL and leaves the file as it is |
 | Credentials | `apps/desktop/src/main/keychain.test.ts` | 12 | keepSystemKeychain > takes the fixed-key switches away for the acceptance run, which stores real tokens |
 | Credentials | `apps/desktop/src/main/keychain.test.ts` | 16 | keepSystemKeychain > leaves the switches of a test driver in place otherwise |
 | Credentials | `apps/desktop/e2e/secret-store.spec.ts` | 25 | stored credentials hold no plaintext token and survive a restart |
@@ -135,6 +140,12 @@ A test counts when its file is in this table and its full name (describe titles 
 | Walls around agent code | `apps/desktop/e2e/servers.spec.ts` | 239 | a server cannot read the data of another server |
 | Walls around agent code | `apps/desktop/e2e/servers.spec.ts` | 266 | two servers share no process and no session |
 | Walls around agent code | `apps/desktop/e2e/server-lifecycle.spec.ts` | 252 | a server cannot read or write the storage of another server |
+| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 134 | server_create > gives a safe id to a server with the name of a connector |
+| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 134 | server_create > gives a safe id to a server with the name of the server of the app |
+| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 134 | server_create > gives a safe id to a server with the name of the server of the local tools |
+| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 134 | server_create > gives a safe id to a server with the name of a path |
+| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 134 | server_create > gives a safe id to a server with the name of a separator of a tool name |
+| Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 134 | server_create > gives a safe id to a server with the name of no letter that an id can have |
 | Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 149 | server_create > refuses an id from the agent |
 | Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 267 | content that the app refuses > an upstream tool of another local server, also when the gateway lists local servers as connectors |
 | Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | 565 | files that are not a server > reads and writes nothing for the id ".." |
