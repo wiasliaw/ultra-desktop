@@ -130,7 +130,10 @@ export function limitAppMemory(app: ElectronApplication, allMb = 2048): void {
   const main = app.process()
   const began = Date.now()
   const timer = setInterval(() => {
+    const psBegan = Date.now()
     const processes = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' }).trim().split('\n')
+    const psEnded = Date.now()
+    ;((globalThis as unknown as { psCalls?: number[][] }).psCalls ??= []).push([psBegan, psEnded - psBegan])
     const ofApp = processes.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, parent]) => pid === main.pid || parent === main.pid)
     const mb = ofApp.reduce((sum, [, , kb]) => sum + kb! / 1024, 0)
     const mainMb = (ofApp.find(([pid]) => pid === main.pid)?.[2] ?? 0) / 1024

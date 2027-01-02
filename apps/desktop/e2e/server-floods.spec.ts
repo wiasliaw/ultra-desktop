@@ -127,16 +127,67 @@ for (const [name, body] of Object.entries(STORAGE_LOOPS)) {
     expect(await servers.call('looper', 'prepare')).toEqual({ ok: true, value: null })
     const before = await mainProcessMb(electronApp)
 
+    // PROBE: timeline of the main process.
+    const t0 = Date.now()
+    await electronApp.evaluate(({ app, BrowserWindow, session }, t0) => {
+      const { PerformanceObserver } = process.getBuiltinModule('node:perf_hooks') as typeof import('node:perf_hooks')
+      const probe = { lags: [] as number[][], gcs: [] as number[][], steps: [] as number[][], events: [] as (string | number)[][], serverMb: [] as number[][] }
+      setInterval(() => {
+        const mb = Math.max(0, ...app.getAppMetrics().filter(({ type }) => type !== 'Browser').map(({ memory }) => memory.workingSetSize / 1024))
+        probe.serverMb.push([Date.now() - t0, Math.round(mb)])
+      }, 100)
+      Object.assign(globalThis, { probe })
+      const rel = () => Date.now() - t0
+      let last = performance.now()
+      setInterval(() => {
+        const now = performance.now()
+        const lag = now - last - 5
+        if (lag > 10) probe.lags.push([rel(), Math.round(lag)])
+        last = now
+      }, 5)
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) if (entry.duration > 5) probe.gcs.push([rel(), Math.round(entry.duration), (entry as unknown as { detail: { kind: number } }).detail?.kind ?? -1])
+      }).observe({ entryTypes: ['gc'] })
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.session !== session.defaultSession)!
+      const wc = win.webContents
+      wc.once('render-process-gone', () => probe.events.push(['gone', rel()]))
+      win.once('closed', () => probe.events.push(['closed', rel()]))
+      const execute = wc.executeJavaScript.bind(wc)
+      wc.executeJavaScript = async (code: string) => {
+        const began = rel()
+        const result = (await execute(code)) as unknown
+        if (Array.isArray(result)) probe.steps.push([began, rel(), result.length])
+        return result
+      }
+    }, t0)
+
     // The loop runs on after the answer, so no time limit ends it.
     expect(await servers.call('looper', 'loop')).toEqual({ ok: true, value: null })
     const waits: number[] = []
+    const samples: number[][] = []
+    const testLags: number[][] = []
+    let lastTick = performance.now()
+    const lagTimer = setInterval(() => {
+      const now = performance.now()
+      if (now - lastTick - 5 > 10) testLags.push([Date.now() - t0, Math.round(now - lastTick - 5)])
+      lastTick = now
+    }, 5)
+    ;(globalThis as unknown as { psCalls?: number[][] }).psCalls = []
     const end = Date.now() + 6_000
     while (Date.now() < end) {
       const began = performance.now()
-      await window.evaluate(async () => (await self.ultra.artifacts.list()).length)
-      waits.push(Math.round(performance.now() - began))
+      const at = Date.now() - t0
+      const inner = await window.evaluate(async () => { const b = performance.now(); await self.ultra.artifacts.list(); return Math.round(performance.now() - b) })
+      const ms = Math.round(performance.now() - began)
+      waits.push(ms)
+      samples.push([at, ms, inner])
       await window.waitForTimeout(50)
     }
+    const probe = await electronApp.evaluate(() => (globalThis as unknown as { probe: unknown }).probe)
+    clearInterval(lagTimer)
+    const psCalls = ((globalThis as unknown as { psCalls?: number[][] }).psCalls ?? []).map(([at, ms]) => [at! - t0, ms])
+    const os = process.getBuiltinModule('node:os') as typeof import('node:os')
+    console.log('PROBE ' + JSON.stringify({ cpus: os.cpus().length, totalMb: Math.round(os.totalmem() / 2 ** 20), freeMb: Math.round(os.freemem() / 2 ** 20), samples, testLags, psCalls, probe }))
     const highest = await highestMainProcessMb(electronApp)
     const looper = await inService(electronApp, 'read', 'looper')
     const reason = looper.ok && 'reason' in looper.value ? looper.value.reason : undefined
