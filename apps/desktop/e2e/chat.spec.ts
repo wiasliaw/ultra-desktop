@@ -253,7 +253,7 @@ test('a server that names itself like the app gets another connector id', async 
   expect(ids[0]).not.toBe('ultra')
 })
 
-test('"Allow for this session" covers one tool on one server and ends with the session', async ({ electronApp, window, agent, startMcpServer }) => {
+test('"Allow for this chat" covers one tool on one server and ends with the chat', async ({ electronApp, window, agent, startMcpServer }) => {
   const deleteNote = { name: 'delete_note', description: 'Delete a note.', inputSchema: { type: 'object', properties: {} }, readOnly: false } as const
   const notes = await startMcpServer({ name: 'notes', title: 'Notes', tools: [...noteTools(), deleteNote] })
   const journal = await startMcpServer({ name: 'journal', title: 'Journal', tools: noteTools() })
@@ -296,7 +296,7 @@ test('"Allow for this session" covers one tool on one server and ends with the s
   expect(notes.calls).toHaveLength(2)
 })
 
-test('a server that takes the id of a removed connector gets no call and no approval from the running session', async ({
+test('a server that takes the id of a removed connector gets no call and no approval from the running chat', async ({
   electronApp,
   window,
   agent,
