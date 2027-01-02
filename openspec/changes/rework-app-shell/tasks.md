@@ -12,9 +12,9 @@ Run each command from the repo root. "e2e `<file>`" means `pnpm --filter ultra-d
 ## 2. Window frame
 
 - [x] 2.1 Add the shadcn/ui components `dropdown-menu`, `select`, `tabs`, `resizable` and `alert-dialog` to `apps/desktop/src/renderer/src/components/ui`; verify: `pnpm typecheck` ends with 0 errors and `pnpm build` ends with exit code 0
-- [ ] 2.2 Build the three columns with the four views of the middle column and the new left column (nav items, a place for the session list, "Settings" at the bottom). Move the collapse of the left column to the new frame; verify: e2e `shell.spec.ts` passes with tests for "Three columns", "Views of the middle column" and "Collapse of the left column"
-- [ ] 2.3 Add the drag of both column borders with the limits 200 to 400 px, 320 px and 340 px, the order in which columns shrink in a narrow window, and the stored widths; verify: e2e `shell.spec.ts` passes with tests for "Column width by drag", "Columns fit a small window" and "Layout state between starts"
-- [ ] 2.4 Change the UI text to "session": "New session", "Allow for this session", "Restart session", and the labels that assistive technology reads; verify: `grep -rniE "new chat|this chat|restart conversation" apps/desktop/src/renderer` prints nothing, and e2e `shell.spec.ts` passes with the test for "One word for a conversation"
+- [x] 2.2 Build the three columns with the four views of the middle column and the new left column (nav items, a place for the session list, "Settings" at the bottom). Move the collapse of the left column to the new frame; verify: e2e `shell.spec.ts` passes with tests for "Three columns", "Views of the middle column" and "Collapse of the left column"
+- [x] 2.3 Add the drag of both column borders with the limits 200 to 400 px, 320 px and 340 px, the order in which columns shrink in a narrow window, and the stored widths; verify: e2e `shell.spec.ts` passes with tests for "Column width by drag", "Columns fit a small window" and "Layout state between starts"
+- [x] 2.4 Change the UI text to "session": "New session", "Allow for this session", "Restart session", and the labels that assistive technology reads; verify: `grep -rniE "new chat|this chat|restart conversation" apps/desktop/src/renderer` prints nothing, and e2e `shell.spec.ts` passes with the test for "One word for a conversation"
 
 ## 3. Session store and session service
 
