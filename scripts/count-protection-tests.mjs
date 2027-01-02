@@ -135,6 +135,12 @@ const RULES = [
   },
   {
     area: WALLS,
+    file: 'apps/desktop/src/main/session-store.test.ts',
+    names: /^(the folder of a session|ids that are not session ids) > |^remove > deletes the folder of the session and no other one/,
+    why: 'The session store reads, writes and deletes nothing for an id that is not a session id, each path with an id is a direct child of the sessions folder, and a delete removes the folder of its session and nothing else.'
+  },
+  {
+    area: WALLS,
     file: `${E2E_DIR}/server-protections.spec.ts`,
     why: 'The file exists for the protections of the local server sandbox.'
   },
@@ -173,6 +179,12 @@ const RULES = [
     file: 'apps/desktop/src/main/ipc.test.ts',
     names: /does not come from the top frame/,
     why: 'Every IPC handler checks its sender.'
+  },
+  {
+    area: PERMISSIONS,
+    file: 'apps/desktop/src/main/session-service.test.ts',
+    names: /keep "Allow for this session" in the session where the user gave it/,
+    why: '"Allow for this session" lets calls through only in the session where the user gave it, and the answer for a call of one session reaches no other session.'
   },
   {
     area: PERMISSIONS,

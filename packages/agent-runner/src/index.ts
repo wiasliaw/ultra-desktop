@@ -5,8 +5,11 @@ export type { AgentExit } from './agent-process.ts'
 export {
   AgentExitedError,
   AgentStartError,
+  resumeAgentSession,
   startAgentSession,
   type AgentDefinition,
+  type AgentSessionOptions,
+  type ConfigOptionValue,
   type AgentSession,
   type AgentUpdate,
   type Logger,

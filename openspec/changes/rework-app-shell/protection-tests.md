@@ -2,7 +2,7 @@
 
 Written by `node scripts/count-protection-tests.mjs --write <this file>`. Do not edit by hand.
 
-Count: 210 (172 unit tests, 38 e2e tests). Tests that match a rule and do not count because they fail or skip: 0. The e2e result comes from CI.
+Count: 228 (190 unit tests, 38 e2e tests). Tests that match a rule and do not count because they fail or skip: 0. The e2e result comes from CI.
 
 ## Rules
 
@@ -28,13 +28,15 @@ A test counts when its file is in this table and its full name (describe titles 
 | Walls around agent code | `apps/desktop/src/main/network-lockdown.test.ts` | `blocks \|allows only` | 8 | The network block of the app process. The cases that it allows do not count: they pass when the block is gone. |
 | Walls around agent code | `apps/desktop/src/main/files.test.ts` | All | 1 | `directChild`, the second check of each path that holds an id. |
 | Walls around agent code | `apps/desktop/src/main/artifact-store.test.ts` | `^ids that are not artifact ids > ` | 9 | The store reads, approves and deletes nothing for an id that is not an artifact id. |
+| Walls around agent code | `apps/desktop/src/main/session-store.test.ts` | `^(the folder of a session\|ids that are not session ids) > \|^remove > deletes the folder of the session and no other one` | 3 | The session store reads, writes and deletes nothing for an id that is not a session id, each path with an id is a direct child of the sessions folder, and a delete removes the folder of its session and nothing else. |
 | Walls around agent code | `apps/desktop/e2e/server-protections.spec.ts` | All | 6 | The file exists for the protections of the local server sandbox. |
 | Walls around agent code | `apps/desktop/e2e/servers.spec.ts` | `no network destination\|reads no token\|cannot read the data of another server\|share no process` | 4 | A local server reaches no network and no token, and cannot reach another server. |
 | Walls around agent code | `apps/desktop/e2e/server-lifecycle.spec.ts` | `storage of another server` | 1 | A local server cannot reach the storage of another server. |
 | Walls around agent code | `apps/desktop/src/main/server-service.test.ts` | `^files that are not a server > (reads and writes nothing\|does not treat\|stores a new server beside)\|refuses an id from the agent\|^server_create > gives a safe id\|upstream tool of another local server` | 20 | The server store touches nothing for an id that is not a server id, the agent cannot choose an id, a new server gets an id that cannot pass for the host server, a connector or a path, and a local server cannot call another one. |
 | Walls around agent code | `apps/desktop/src/main/server-lifecycle.test.ts` | `^the data of a server > (belongs to one server\|is out of reach)\|^remove > (stops the server, deletes its folder and no other one\|deletes only the link)` | 8 | The data of a server belongs to that server, and a remove deletes its folder and nothing else. |
 | Walls around agent code | `apps/desktop/src/main/server-code.test.ts` | `does not run the code` | 1 | The check of the code of a server does not run that code. |
-| Permission checks | `apps/desktop/src/main/ipc.test.ts` | `does not come from the top frame` | 1 | Every IPC handler checks its sender. |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | `does not come from the top frame` | 15 | Every IPC handler checks its sender. |
+| Permission checks | `apps/desktop/src/main/session-service.test.ts` | `keep "Allow for this session" in the session where the user gave it` | 1 | "Allow for this session" lets calls through only in the session where the user gave it, and the answer for a call of one session reaches no other session. |
 | Permission checks | `apps/desktop/src/main/agent-definition.test.ts` | All | 2 | Claude Code gets no built-in tool and only the tools of the MCP servers of its session. |
 | Permission checks | `packages/agent-runner/src/session.test.ts` | `^session\/request_permission > \|declares no file system and no terminal` | 5 | The client never allows a permission request of the agent, and offers the agent no file system and no terminal. |
 | Permission checks | `packages/mcp-gateway/src/agent-endpoint.test.ts` | `^connector tools > .*(approv\|authorizeCall)\|waits for its approval\|name of the host server` | 10 | A connector tool reaches the upstream only after an approval of that call, and no connector can pass for the host server. |
@@ -83,8 +85,8 @@ A test counts when its file is in this table and its full name (describe titles 
 | Credentials | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 141 | access > rejects a request with a foreign Host header |
 | Credentials | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 159 | access > listens on 127.0.0.1 only and uses a new token for each endpoint |
 | Credentials | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 357 | no event, tool result or log line holds the endpoint token or an upstream token |
-| Credentials | `packages/agent-runner/src/session.test.ts` | 313 | unexpected exit > keeps the last 4 KiB of stderr and removes header values from it |
-| Credentials | `packages/agent-runner/src/session.test.ts` | 434 | startAgentSession > removes header values from an error that the agent sends |
+| Credentials | `packages/agent-runner/src/session.test.ts` | 320 | unexpected exit > keeps the last 4 KiB of stderr and removes header values from it |
+| Credentials | `packages/agent-runner/src/session.test.ts` | 441 | startAgentSession > removes header values from an error that the agent sends |
 | Credentials | `apps/desktop/src/main/safe-storage-secret-store.test.ts` | 25 | createSafeStorageSecretStore > writes only the encrypted bytes and reads the value back |
 | Credentials | `apps/desktop/src/main/safe-storage-secret-store.test.ts` | 48 | createSafeStorageSecretStore > refuses to write when OS encryption is unavailable |
 | Credentials | `apps/desktop/src/main/connector-list-store.test.ts` | 53 | createConnectorListStore > refuses to load a file with an http URL to another computer and leaves the file as it is |
@@ -129,6 +131,9 @@ A test counts when its file is in this table and its full name (describe titles 
 | Walls around agent code | `apps/desktop/src/main/artifact-store.test.ts` | 297 | ids that are not artifact ids > reads, approves and deletes nothing for "" |
 | Walls around agent code | `apps/desktop/src/main/artifact-store.test.ts` | 309 | ids that are not artifact ids > does not treat a folder with another name as an artifact, even with valid files in it |
 | Walls around agent code | `apps/desktop/src/main/artifact-store.test.ts` | 320 | ids that are not artifact ids > deletes an artifact and its approval |
+| Walls around agent code | `apps/desktop/src/main/session-store.test.ts` | 181 | remove > deletes the folder of the session and no other one |
+| Walls around agent code | `apps/desktop/src/main/session-store.test.ts` | 258 | the folder of a session > is a direct child of the sessions folder, and only for a UUID |
+| Walls around agent code | `apps/desktop/src/main/session-store.test.ts` | 271 | ids that are not session ids > read, update and remove touch nothing, and a write is refused |
 | Walls around agent code | `apps/desktop/e2e/server-protections.spec.ts` | 12 | a program gets the language, timers and nothing else of a Worker |
 | Walls around agent code | `apps/desktop/e2e/server-protections.spec.ts` | 39 | the page of a server allows no source, has no origin, and runs in the sandbox of the system |
 | Walls around agent code | `apps/desktop/e2e/server-protections.spec.ts` | 53 | the request filter, the dead proxy and the WebRTC policy cover the page of a server |
@@ -169,14 +174,29 @@ A test counts when its file is in this table and its full name (describe titles 
 | Walls around agent code | `apps/desktop/src/main/server-lifecycle.test.ts` | 480 | remove > stops the server, deletes its folder and no other one, and frees the id |
 | Walls around agent code | `apps/desktop/src/main/server-lifecycle.test.ts` | 519 | remove > deletes only the link when a link has the name of a server |
 | Walls around agent code | `apps/desktop/src/main/server-code.test.ts` | 45 | codeProblem > does not run the code |
-| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 34 | registerIpc > refuses every call that does not come from the top frame of the app window |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 51 | registerIpc > refuses every call that does not come from the top frame of the app window |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:list passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:open passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:open-new passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:create passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:send passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:stop passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:restart passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:resolve-approval passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:rename passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:pin passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:archive passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:unarchive passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:delete passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/ipc.test.ts` | 92 | the channels of the sessions > sessions:search passes its arguments to the session service, and a call that does not come from the top frame of the app window reaches nothing |
+| Permission checks | `apps/desktop/src/main/session-service.test.ts` | 225 | sessions that run at the same time > keep "Allow for this session" in the session where the user gave it |
 | Permission checks | `apps/desktop/src/main/agent-definition.test.ts` | 7 | claudeCodeDefinition > gives Claude Code no built-in tool and none of the settings of the user |
 | Permission checks | `apps/desktop/src/main/agent-definition.test.ts` | 16 | claudeCodeDefinition > allows the tools of each MCP server that the session gets, and nothing else |
-| Permission checks | `packages/agent-runner/src/session.test.ts` | 217 | session/new and initialize > declares no file system and no terminal capability |
-| Permission checks | `packages/agent-runner/src/session.test.ts` | 228 | session/request_permission > selects the reject option |
-| Permission checks | `packages/agent-runner/src/session.test.ts` | 243 | session/request_permission > never selects an allow option when the options are ["allow_once","reject_always"] |
-| Permission checks | `packages/agent-runner/src/session.test.ts` | 243 | session/request_permission > never selects an allow option when the options are ["allow_once","allow_always"] |
-| Permission checks | `packages/agent-runner/src/session.test.ts` | 243 | session/request_permission > never selects an allow option when the options are [] |
+| Permission checks | `packages/agent-runner/src/session.test.ts` | 224 | session/new and initialize > declares no file system and no terminal capability |
+| Permission checks | `packages/agent-runner/src/session.test.ts` | 235 | session/request_permission > selects the reject option |
+| Permission checks | `packages/agent-runner/src/session.test.ts` | 250 | session/request_permission > never selects an allow option when the options are ["allow_once","reject_always"] |
+| Permission checks | `packages/agent-runner/src/session.test.ts` | 250 | session/request_permission > never selects an allow option when the options are ["allow_once","allow_always"] |
+| Permission checks | `packages/agent-runner/src/session.test.ts` | 250 | session/request_permission > never selects an allow option when the options are [] |
 | Permission checks | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 101 | does not start when a connector has the name of the host server |
 | Permission checks | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 183 | access > ends with close while a call still waits for its approval |
 | Permission checks | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 198 | connector tools > are listed and callable on each upstream when the call is approved |
@@ -187,31 +207,31 @@ A test counts when its file is in this table and its full name (describe titles 
 | Permission checks | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 252 | connector tools > are not called on the upstream when the agent disconnects before the approval |
 | Permission checks | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 285 | connector tools > are not sent when the connector is removed while the call waits for approval |
 | Permission checks | `packages/mcp-gateway/src/agent-endpoint.test.ts` | 285 | connector tools > are not sent when the connector is replaced by another server with the same id while the call waits for approval |
-| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 73 | a tool that can change data runs only after the user allows it |
-| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 241 | a server that names itself like the app gets another connector id |
-| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 251 | "Allow for this chat" covers one tool on one server and ends with the chat |
-| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 294 | a server that takes the id of a removed connector gets no call and no approval from the running chat |
+| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 78 | a tool that can change data runs only after the user allows it |
+| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 257 | a server that names itself like the app gets another connector id |
+| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 267 | "Allow for this chat" covers one tool on one server and ends with the chat |
+| Permission checks | `apps/desktop/e2e/chat.spec.ts` | 310 | a server that takes the id of a removed connector gets no call and no approval from the running chat |
 | Permission checks | `apps/desktop/e2e/artifacts.spec.ts` | 90 | the app refuses a tool that the artifact did not declare, and the MCP server receives no call |
 | Permission checks | `apps/desktop/e2e/artifacts.spec.ts` | 248 | after a restart the artifact is in the list, opens without a new approval, and still works |
 | Permission checks | `apps/desktop/e2e/artifacts.spec.ts` | 288 | after the agent changes an artifact, a tool that can change data needs a new approval and a read-only tool keeps it |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 97 | a tool call from an artifact > reaches the connector only for a tool that the artifact declares and the user approved |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 110 | a tool call from an artifact > is refused for a tool that was approved and is no longer declared |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 120 | a tool call from an artifact > is refused when the connector id points at another server than the one that the user approved |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 134 | a tool call from an artifact > is refused when its arguments are not an object |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 144 | approval > covers the tools that the screen showed, and no other tool that the artifact declares |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 155 | approval > approves nothing when the agent changed the artifact after the screen appeared |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 168 | approval > does not put back an approval that a change by the agent ends at the same moment |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 191 | approval > does not cover a tool that the artifact does not declare |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 201 | approval > does not cover a server that the connector did not point at when the user answered |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 211 | approval > needs no tool list from a connector once every tool is approved |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 226 | an artifact that uses a connector that the user removed > still opens, keeps its other approvals, and says that the connector is gone |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 239 | an artifact that uses a connector that the user removed > keeps the approvals when an answer names a tool without a server |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 251 | an artifact that uses a connector that the user removed > asks about the tool when a connector with that id is back on another server |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 263 | a change by the agent after the approval > ends the approval of a tool that can change data, and keeps it for a read-only tool |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 274 | a change by the agent after the approval > ends the approval before the new page exists |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 289 | a change by the agent after the approval > judges read-only by the server that the user approved, not by another server with the same connector id |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 302 | a change by the agent after the approval > asks again for a tool that an update removed and a later update added again |
-| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 312 | a change by the agent after the approval > keeps every approval when only the title changes |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 96 | a tool call from an artifact > reaches the connector only for a tool that the artifact declares and the user approved |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 109 | a tool call from an artifact > is refused for a tool that was approved and is no longer declared |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 119 | a tool call from an artifact > is refused when the connector id points at another server than the one that the user approved |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 133 | a tool call from an artifact > is refused when its arguments are not an object |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 143 | approval > covers the tools that the screen showed, and no other tool that the artifact declares |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 154 | approval > approves nothing when the agent changed the artifact after the screen appeared |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 167 | approval > does not put back an approval that a change by the agent ends at the same moment |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 190 | approval > does not cover a tool that the artifact does not declare |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 200 | approval > does not cover a server that the connector did not point at when the user answered |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 210 | approval > needs no tool list from a connector once every tool is approved |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 225 | an artifact that uses a connector that the user removed > still opens, keeps its other approvals, and says that the connector is gone |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 238 | an artifact that uses a connector that the user removed > keeps the approvals when an answer names a tool without a server |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 250 | an artifact that uses a connector that the user removed > asks about the tool when a connector with that id is back on another server |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 262 | a change by the agent after the approval > ends the approval of a tool that can change data, and keeps it for a read-only tool |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 273 | a change by the agent after the approval > ends the approval before the new page exists |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 288 | a change by the agent after the approval > judges read-only by the server that the user approved, not by another server with the same connector id |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 301 | a change by the agent after the approval > asks again for a tool that an update removed and a later update added again |
+| Permission checks | `apps/desktop/src/main/artifact-service.test.ts` | 311 | a change by the agent after the approval > keeps every approval when only the title changes |
 | Permission checks | `apps/desktop/src/main/artifact-store.test.ts` | 227 | approval > starts with no approval |
 | Permission checks | `apps/desktop/src/main/artifact-store.test.ts` | 233 | approval > stores the approved tools with the server that each one is on |
 | Permission checks | `apps/desktop/src/main/artifact-store.test.ts` | 240 | approval > keeps only tools that the manifest declares, once each |

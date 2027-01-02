@@ -188,6 +188,13 @@ test.describe('with the AI account ready', () => {
     await send(window, 'Thanks')
     await window.getByRole('button', { name: 'Restart session' }).waitFor()
     await shot(window, 'chat-agent-stopped')
+
+    await agent.script([{ type: 'say', text: 'I am back. Your note **Renew the passport** is still there.' }, { type: 'end' }])
+    await window.getByRole('button', { name: 'Restart session' }).click()
+    await send(window, 'Are you back?')
+    await window.getByText('I am back.').waitFor()
+    await window.getByRole('button', { name: 'Send' }).waitFor()
+    await shot(window, 'chat-agent-restarted')
   })
 
   test('local server screenshots', async ({ window, agent }) => {

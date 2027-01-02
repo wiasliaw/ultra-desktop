@@ -62,7 +62,12 @@ test('two MCP servers added by URL are authorized, and the agent calls a tool on
   expect(tokens.every((token) => typeof token === 'string' && token.length > 8)).toBe(true)
   const stored = await readTree(userDataDir)
   const printed = launcher.output.join('')
-  const sentToWindow = JSON.stringify(await window.evaluate(async () => [await self.ultra.connectors.list(), await self.ultra.chat.getState()]))
+  const sentToWindow = JSON.stringify(
+    await window.evaluate(async () => {
+      const sessions = await self.ultra.sessions.list()
+      return [await self.ultra.connectors.list(), sessions, await Promise.all(sessions.map((session) => self.ultra.sessions.open(session.id)))]
+    })
+  )
   for (const token of tokens) {
     expect(stored).not.toContain(token)
     expect(printed).not.toContain(token)
@@ -133,19 +138,30 @@ test('the composer sends on Enter, keeps a line break on Shift+Enter, and Stop e
   await expect(conversation.getByText('Second answer.')).toBeVisible()
 })
 
-test('when the agent stops, the session says so and a restart starts a new session', async ({ window, agent }) => {
+test('when the agent stops, the session says so and a restart continues the same session', async ({ window, agent }) => {
   await agent.script([{ type: 'say', text: 'About to stop.' }, { type: 'exit', code: 3 }, { type: 'end' }])
   await send(window, 'Hello')
 
-  const alert = window.getByRole('log', { name: 'Messages' }).getByRole('alert')
+  const messages = window.getByRole('log', { name: 'Messages' })
+  const alert = messages.getByRole('alert')
+  const composer = window.getByRole('textbox', { name: 'Message to the agent' })
   await expect(alert).toContainText('The agent stopped before it finished (exit code 3).')
-  await expect(window.getByRole('textbox', { name: 'Message to the agent' })).toBeDisabled()
+  await expect(composer).toBeDisabled()
 
   await agent.script([{ type: 'say', text: 'Back again.' }, { type: 'end' }])
   await alert.getByRole('button', { name: 'Restart session' }).click()
-  await expect(window.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible()
+  await expect(composer).toBeEnabled()
   await send(window, 'Hello again')
-  await expect(window.getByRole('log', { name: 'Messages' }).getByText('Back again.')).toBeVisible()
+  await expect(messages.getByText('Back again.')).toBeVisible()
+  await expect(messages.getByText('About to stop.')).toBeVisible()
+  await expect(window.getByRole('heading', { level: 1 })).toHaveText('Hello')
+
+  // The new agent process resumes the same ACP session, so the agent keeps its memory.
+  const log = await agent.log()
+  const created = log.flatMap((entry) => (entry.type === 'newSession' ? [entry.sessionId] : []))
+  expect(created).toHaveLength(1)
+  expect(log.flatMap((entry) => (entry.type === 'resumeSession' ? [entry.sessionId] : []))).toEqual(created)
+  expect(log.flatMap((entry) => (entry.type === 'prompt' ? [entry.sessionId] : []))).toEqual([created[0], created[0]])
 })
 
 test('a failed or cancelled connection keeps the URL and says what happened', async ({ electronApp, window, startMcpServer }) => {

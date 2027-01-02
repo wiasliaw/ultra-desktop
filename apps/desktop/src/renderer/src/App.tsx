@@ -9,9 +9,9 @@ import { AppShell } from '@/components/shell/AppShell'
 import { Navigation, PAGES, type View } from '@/components/shell/Navigation'
 import { Welcome } from '@/components/shell/Welcome'
 import { useArtifacts } from '@/hooks/use-artifacts'
-import { useChat } from '@/hooks/use-chat'
 import { useConnectors } from '@/hooks/use-connectors'
 import { usePersistentState } from '@/hooks/use-persistent-state'
+import { useSession } from '@/hooks/use-session'
 import type { ClaudeStatus } from '../../shared/ultra-api'
 
 const TITLE_LENGTH = 60
@@ -23,17 +23,18 @@ export function App() {
   const check = () => void window.ultra.checkClaudeStatus().then(setStatus)
   useEffect(check, [])
   const connectors = useConnectors()
-  const chat = useChat()
+  const session = useSession()
+  const { chat } = session.session
   const artifacts = useArtifacts()
   const [view, setView] = useState<View>('session')
 
-  // The main process holds one session. It gets a row at its first message.
+  // The session on the screen gets a row at its first message.
   const firstMessage = chat.items.find((item) => item.kind === 'user')?.text
   const sessionTitle = firstMessage?.slice(0, TITLE_LENGTH)
   const title = view !== 'session' ? PAGES[view].label : status !== 'ready' ? undefined : (sessionTitle ?? 'New session')
 
   const newSession = () => {
-    if (chat.items.length > 0) void window.ultra.chat.reset()
+    if (chat.items.length > 0) session.startNew()
     setView('session')
   }
   const openArtifact = (id: string) => {
@@ -65,7 +66,7 @@ export function App() {
             Checking your AI account
           </p>
         ) : status === 'ready' ? (
-          <ChatView chat={chat} empty={<Welcome hasConnectors={connectors.length > 0} />} onOpenArtifact={artifacts.open} />
+          <ChatView chat={chat} controls={session} empty={<Welcome hasConnectors={connectors.length > 0} />} onOpenArtifact={artifacts.open} />
         ) : (
           <ClaudeGuide status={status} onCheckAgain={check} />
         )}

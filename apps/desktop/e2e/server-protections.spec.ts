@@ -142,7 +142,7 @@ test('the app API refuses the page of a server and sends it nothing, even when t
   const heard = () => inServerPage(electronApp, 'stolen.heard()')
   expect(await heard()).toEqual([])
 
-  for (const [channel, ...args] of [['connectors:list'], ['artifacts:list'], ['chat:get-state'], ['chat:send', 'From the server']]) {
+  for (const [channel, ...args] of [['connectors:list'], ['artifacts:list'], ['sessions:list'], ['sessions:create', 'From the server']]) {
     const answer = inServerPage(electronApp, `stolen.invoke(...${JSON.stringify([channel, ...args])}).then(() => 'answered', (error) => error.message)`)
     expect(await answer, channel).toContain('This API is only available to the app window')
   }
@@ -154,7 +154,7 @@ test('the app API refuses the page of a server and sends it nothing, even when t
   await electronApp.evaluate(({ BrowserWindow, session }) => {
     BrowserWindow.getAllWindows()
       .find((candidate) => candidate.webContents.session !== session.defaultSession)!
-      .webContents.send('chat:event', 'control')
+      .webContents.send('sessions:event', 'control')
   })
   await expect.poll(heard).toEqual(['control'])
 })

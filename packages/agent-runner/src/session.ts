@@ -5,9 +5,12 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type ClientConnection,
+  type InitializeResponse,
   type McpServer,
+  type NewSessionRequest,
   type PermissionOption,
   type RequestPermissionOutcome,
+  type ResumeSessionRequest,
   type SessionUpdate,
   type StopReason
 } from '@agentclientprotocol/sdk'
@@ -37,7 +40,15 @@ export type AgentUpdate =
   | { readonly type: 'message'; readonly text: string }
   | { readonly type: 'thought'; readonly text: string }
 
+/** A value that a session/resume request sets, in the form of session/set_config_option. */
+export interface ConfigOptionValue {
+  readonly configId: string
+  readonly value: string
+}
+
 export interface AgentSession {
+  /** The ACP session id. A later process resumes the session with it. */
+  readonly sessionId: string
   prompt(text: string, onUpdate: (update: AgentUpdate) => void): Promise<{ readonly stopReason: StopReason }>
   cancel(): Promise<void>
   close(): Promise<void>
@@ -126,28 +137,51 @@ function streamOf({ stdin, stdout }: AgentProcess) {
   return ndJsonStream(input, output)
 }
 
+type Connection = ClientConnection['agent']
+
+async function initialize(agent: Connection): Promise<InitializeResponse> {
+  const response = await agent.request(methods.agent.initialize, {
+    protocolVersion: PROTOCOL_VERSION,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
+  })
+  if (response.protocolVersion !== PROTOCOL_VERSION) {
+    throw new Error(`it speaks ACP version ${response.protocolVersion}, not ${PROTOCOL_VERSION}`)
+  }
+  if (!response.agentCapabilities?.mcpCapabilities?.http) {
+    throw new Error('it does not support MCP servers over HTTP')
+  }
+  return response
+}
+
+/** How a process gets its session: a new one, or one that an earlier process had. */
+type SessionStart =
+  | { readonly type: 'new' }
+  | { readonly type: 'resume'; readonly sessionId: string; readonly configOptions: readonly ConfigOptionValue[] }
+
 async function openSession(
   { agent }: ClientConnection,
   cwd: string,
   mcpServers: readonly McpServerConfig[],
-  sessionMeta: AgentDefinition['sessionMeta']
+  sessionMeta: AgentDefinition['sessionMeta'],
+  start: SessionStart
 ): Promise<string> {
-  const { protocolVersion, agentCapabilities } = await agent.request(methods.agent.initialize, {
-    protocolVersion: PROTOCOL_VERSION,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
-  })
-  if (protocolVersion !== PROTOCOL_VERSION) {
-    throw new Error(`it speaks ACP version ${protocolVersion}, not ${PROTOCOL_VERSION}`)
+  const { agentCapabilities } = await initialize(agent)
+  const params: NewSessionRequest = { cwd, mcpServers: mcpServers.map(toHttpServer), ...(sessionMeta && { _meta: sessionMeta }) }
+  if (start.type === 'new') {
+    return (await agent.request(methods.agent.session.new, params)).sessionId
   }
-  if (!agentCapabilities?.mcpCapabilities?.http) {
-    throw new Error('it does not support MCP servers over HTTP')
+  if (!agentCapabilities?.sessionCapabilities?.resume) {
+    throw new Error('it cannot resume a session')
   }
-  const { sessionId } = await agent.request(methods.agent.session.new, {
-    cwd,
-    mcpServers: mcpServers.map(toHttpServer),
-    ...(sessionMeta && { _meta: sessionMeta })
-  })
-  return sessionId
+  // `configOptions` of session/resume is unstable in ACP, so the stable request type leaves it out. The adapter
+  // resets the model and the effort at a resume unless the request carries them.
+  const request: ResumeSessionRequest & { configOptions?: readonly ConfigOptionValue[] } = {
+    ...params,
+    sessionId: start.sessionId,
+    ...(start.configOptions.length > 0 && { configOptions: start.configOptions })
+  }
+  await agent.request(methods.agent.session.resume, request)
+  return start.sessionId
 }
 
 async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -162,14 +196,31 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-export async function startAgentSession(options: {
+export interface AgentSessionOptions {
   readonly agent: AgentDefinition
   readonly cwd: string
   readonly mcpServers: readonly McpServerConfig[]
   readonly env: NodeJS.ProcessEnv
   readonly log: Logger
   readonly startTimeoutMs?: number
-}): Promise<AgentSession> {
+}
+
+/** Starts an agent process with a new session. */
+export function startAgentSession(options: AgentSessionOptions): Promise<AgentSession> {
+  return launch(options, { type: 'new' })
+}
+
+/**
+ * Starts an agent process that continues the session of an earlier process, with the MCP servers of this call.
+ * `configOptions` sets values such as the model and the effort again.
+ */
+export function resumeAgentSession(
+  options: AgentSessionOptions & { readonly sessionId: string; readonly configOptions?: readonly ConfigOptionValue[] }
+): Promise<AgentSession> {
+  return launch(options, { type: 'resume', sessionId: options.sessionId, configOptions: options.configOptions ?? [] })
+}
+
+async function launch(options: AgentSessionOptions, start: SessionStart): Promise<AgentSession> {
   const { agent, cwd, mcpServers, env, log, startTimeoutMs = DEFAULT_START_TIMEOUT_MS } = options
   const redact = createRedactor(mcpServers)
 
@@ -239,7 +290,7 @@ export async function startAgentSession(options: {
     })())
 
   try {
-    sessionId = await withTimeout(openSession(connection, cwd, mcpServers, agent.sessionMeta), startTimeoutMs)
+    sessionId = await withTimeout(openSession(connection, cwd, mcpServers, agent.sessionMeta, start), startTimeoutMs)
   } catch (error) {
     const disconnected = connection.signal.aborted
     if (!disconnected) {
@@ -249,7 +300,8 @@ export async function startAgentSession(options: {
     throw startError(disconnected ? `the process ${describeExit(exit, connectionFailure)}` : describeError(error), exit.stderr)
   }
 
-  log.info(`started agent ${agent.id} (pid ${pid})`)
+  const openedId = sessionId
+  log.info(`${start.type === 'new' ? 'started' : 'resumed'} agent ${agent.id} (pid ${pid})`)
   void exited.then((exit) => {
     if (closing) {
       log.info(`closed agent ${agent.id}`)
@@ -259,6 +311,7 @@ export async function startAgentSession(options: {
   })
 
   return {
+    sessionId: openedId,
     exited,
     close,
     async cancel() {
