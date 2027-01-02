@@ -313,6 +313,34 @@ test('the page refuses storage requests that are too many or too large, and they
     ultra.addTool('long', () => outcome(Array.from({ length: 50 }, () => ultra.storage.set('long', 'x'.repeat(900_000)))))
     ultra.addTool('wide', () => outcome([ultra.storage.set('wide', 'x'.repeat(1_000_000)), ultra.storage.set('k'.repeat(201), 1), ultra.storage.set('', 1), ultra.storage.set(1, 1)]))`
   )
+  // The main process works on the first requests while the others still arrive. How many wait then depends on the
+  // speed of the machine. So the page holds each step until it took all requests of the call, as a slow disk would.
+  await inServerPage(
+    electronApp,
+    `(() => {
+      let taken = 0
+      let target = 0
+      let release = () => {}
+      let allTaken = Promise.resolve()
+      const post = Worker.prototype.postMessage
+      // The next message of the page to its Worker shows the Worker.
+      Worker.prototype.postMessage = function (message) {
+        Worker.prototype.postMessage = post
+        // This listener runs after the one of the page, so the page has the request.
+        this.addEventListener('message', () => ++taken >= target && release())
+        return post.call(this, message)
+      }
+      const nextStorageStep = window.nextStorageStep
+      window.nextStorageStep = async (answers) => {
+        await allTaken
+        return nextStorageStep(answers)
+      }
+      window.holdStepsFor = (requests) => {
+        target = taken + requests
+        allTaken = new Promise((resolve) => (release = resolve))
+      }
+    })()`
+  )
   // Everything that the main process takes from the page passes here.
   await electronApp.evaluate(({ BrowserWindow, session }) => {
     const { webContents } = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.session !== session.defaultSession)!
@@ -331,15 +359,19 @@ test('the page refuses storage requests that are too many or too large, and they
 
   type Outcome = { ok: true; value: { stored: number; refused: number; messages: string[] } }
   const tooMany = 'Too many storage requests wait. The limit is 10,000 requests and 5,000,000 characters. Await some of them first.'
+  // The first request is in the step that the main process holds. 9,999 more wait in the page.
+  await inServerPage(electronApp, 'holdStepsFor(10_050)')
   const many = (await servers.call('sender', 'many')) as Outcome
-  expect(many).toMatchObject({ ok: true, value: { messages: [tooMany] } })
+  expect(many).toEqual({ ok: true, value: { stored: 10_000, refused: 50, messages: [tooMany] } })
   const manySteps = await takeSteps()
   expect(manySteps.reduce((sum, { changes }) => sum + changes, 0)).toBe(many.value.stored)
   expect(Math.max(...manySteps.map(({ changes }) => changes))).toBeLessThanOrEqual(1_000)
 
-  // 50 values of 900,000 characters are far more than the limit for all requests that wait.
+  // 50 values of 900,000 characters are far more than the limit for all requests that wait. Each request counts
+  // 900,006 characters, so 5 of them fit.
+  await inServerPage(electronApp, 'holdStepsFor(50)')
   const long = (await servers.call('sender', 'long')) as Outcome
-  expect(long).toMatchObject({ ok: true, value: { messages: [tooMany] } })
+  expect(long).toEqual({ ok: true, value: { stored: 5, refused: 45, messages: [tooMany] } })
   const longSteps = await takeSteps()
   expect(longSteps.reduce((sum, { changes }) => sum + changes, 0)).toBe(long.value.stored)
   expect(Math.max(...longSteps.map(({ length }) => length))).toBeLessThan(5_100_000)
